@@ -30,7 +30,8 @@
         "android.permission.VIBRATE",
         "android.permission.WAKE_LOCK",
         "android.permission.READ_MEDIA_VIDEO",
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "plugins": [
@@ -50,6 +51,12 @@
       "expo-asset",
       "expo-font",
       "./plugins/withOptimizedSize"
-    ]
+    ],
+    "owner": "nitinkumbhares-team",
+    "extra": {
+      "eas": {
+        "projectId": "482e4649-8b79-4cfd-9211-e3279eb10206"
+      }
+    }
   }
 }
