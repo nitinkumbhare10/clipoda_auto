@@ -1,0 +1,21 @@
+diff --git a/node_modules/expo-video-thumbnails/android/src/main/java/expo/modules/videothumbnails/VideoThumbnailsModule.kt b/node_modules/expo-video-thumbnails/android/src/main/java/expo/modules/videothumbnails/VideoThumbnailsModule.kt
+index b5e6e5e..494c199 100644
+--- a/node_modules/expo-video-thumbnails/android/src/main/java/expo/modules/videothumbnails/VideoThumbnailsModule.kt
++++ b/node_modules/expo-video-thumbnails/android/src/main/java/expo/modules/videothumbnails/VideoThumbnailsModule.kt
+@@ -92,10 +92,12 @@ class VideoThumbnailsModule : Module() {
+             retriever.setDataSource(sourceFilename, videoOptions.headers)
+           }
+ 
+-          return retriever.getFrameAtTime(
+-            videoOptions.time.toLong() * 1000,
+-            MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+-          )
++          val timeUs = videoOptions.time.toLong() * 1000
++          val frame = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
++          if (frame != null) {
++            return frame
++          }
++          return retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+         } catch (e: Exception) {
+           Log.e(ERROR_TAG, "Unable to retrieve source file")
+           return null
