@@ -52,11 +52,11 @@
       "expo-font",
       "./plugins/withOptimizedSize"
     ],
-    "owner": "nitinkumbhares-team",
     "extra": {
       "eas": {
         "projectId": "482e4649-8b79-4cfd-9211-e3279eb10206"
       }
-    }
+    },
+    "owner": "nitinkumbhares-team"
   }
 }
