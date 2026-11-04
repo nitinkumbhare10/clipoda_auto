@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Image,
   Keyboard,
   SafeAreaView,
   StyleSheet,
@@ -19,7 +20,7 @@ import {
 import { ClipodaViewer } from '../components/ClipodaViewer';
 import { PasteSubtitlesModal } from '../components/PasteSubtitlesModal';
 import { VideoFrameExtractor } from '../services/clipodaService';
-import { ClipodaProject } from '../types';
+import { ClipodaFrame, ClipodaProject, SubtitleLine } from '../types';
 
 export interface ClipodaToolProps {
   onExit?: () => void;
@@ -27,25 +28,25 @@ export interface ClipodaToolProps {
   colors: any;
 }
 
-export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors }) => {
+export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
   // Video selection state
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [videoName, setVideoName] = useState<string>('');
   const [videoDurationMs, setVideoDurationMs] = useState<number>(0);
 
-  // Subtitle selection state
+  // Subtitle / Script selection state
   const [subtitleContent, setSubtitleContent] = useState<string>('');
   const [subtitleFileName, setSubtitleFileName] = useState<string>('');
   const [pasteModalVisible, setPasteModalVisible] = useState<boolean>(false);
 
-  // Rate stepper (shots per second, default 2, range 1 to 5)
+  // Extraction Rate (1 to 5 frames/sec)
   const [fps, setFps] = useState<number>(2);
 
   // Processing state
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [processProgress, setProcessProgress] = useState<{
-    currentLine: number;
-    totalLines: number;
+    currentShot: number;
+    totalShots: number;
     percent: number;
   } | null>(null);
 
@@ -53,6 +54,10 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
   const [project, setProject] = useState<ClipodaProject | null>(null);
   const [activeLineIndex, setActiveLineIndex] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // Export state
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [exportProgressText, setExportProgressText] = useState<string>('');
 
   // 1. Pick Video from Gallery or Files
   const handlePickVideo = async () => {
@@ -67,8 +72,6 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
         const asset = res.assets[0];
         let finalUri = asset.uri;
 
-        // On Android, ImagePicker gives a content:// URI that fails or locks on time > 0 seeking.
-        // Copy to app cache so MediaMetadataRetriever can seek to every millisecond accurately.
         if (finalUri.startsWith('content://')) {
           const dest = `${FileSystem.cacheDirectory}clipoda_${Date.now()}.mp4`;
           try {
@@ -94,7 +97,7 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
     }
   };
 
-  // 2. Pick VTT / SRT file from device
+  // 2. Pick Subtitle or TXT Script File
   const handlePickSubtitleFile = async () => {
     try {
       const res = await DocumentPicker.getDocumentAsync({
@@ -109,7 +112,7 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
         });
 
         if (!content.trim()) {
-          Alert.alert('Empty File', 'The subtitle file is empty.');
+          Alert.alert('Empty File', 'The selected file is empty.');
           return;
         }
 
@@ -118,11 +121,11 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
         setProject(null);
       }
     } catch (err: any) {
-      Alert.alert('File Error', err.message || 'Could not read subtitle file.');
+      Alert.alert('File Error', err.message || 'Could not read subtitle / script file.');
     }
   };
 
-  // 3. Process video + subtitles with accurate timestamp frame extraction
+  // 3. Start whole-video screenshot extraction
   const handleStartProcessing = async () => {
     if (!videoUri) {
       Alert.alert('No Video', 'Please select a video file.');
@@ -130,11 +133,10 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
     }
 
     if (!subtitleContent.trim()) {
-      Alert.alert('No Subtitles', 'Please select or paste subtitles.');
+      Alert.alert('No Subtitles / Script', 'Please select or paste subtitles or a TXT script.');
       return;
     }
 
-    // Request notification permission for silent status bar progress
     try {
       const { status } = await Notifications.getPermissionsAsync();
       if (status !== 'granted') {
@@ -146,7 +148,7 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
 
     Keyboard.dismiss();
     setIsProcessing(true);
-    setProcessProgress({ currentLine: 0, totalLines: 0, percent: 0 });
+    setProcessProgress({ currentShot: 0, totalShots: 0, percent: 0 });
 
     try {
       let activeUri = videoUri;
@@ -184,18 +186,72 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
     }
   };
 
-  // Filter lines by search
+  // 4. Bind / Lock a frame with a line
+  const handleBindFrameToLine = (lineIndex: number, frame: ClipodaFrame | null) => {
+    if (!project) return;
+
+    setProject((prev) => {
+      if (!prev) return null;
+      const updatedLines = [...prev.lines];
+      if (updatedLines[lineIndex]) {
+        updatedLines[lineIndex] = {
+          ...updatedLines[lineIndex],
+          boundFrame: frame,
+        };
+      }
+      return {
+        ...prev,
+        lines: updatedLines,
+      };
+    });
+  };
+
+  // 5. Export ONLY bound screenshots sequentially: 1.jpg, 2.jpg, 3.jpg ...
+  const handleExportBoundScreenshots = async () => {
+    if (!project) return;
+
+    const boundCount = project.lines.filter((l) => !!l.boundFrame?.uri).length;
+    if (boundCount === 0) {
+      Alert.alert('No Locked Screenshots', 'Please lock at least one screenshot to a line before saving.');
+      return;
+    }
+
+    setIsExporting(true);
+    setExportProgressText('Preparing sequential ZIP archive...');
+
+    try {
+      await VideoFrameExtractor.exportBoundScreenshotsZip(project.lines, (text) => {
+        setExportProgressText(text);
+      });
+      Alert.alert(
+        'Export Complete! 📦',
+        `Successfully packaged ${boundCount} bound screenshots in sequential order (1.jpg, 2.jpg, 3.jpg...).`
+      );
+    } catch (err: any) {
+      Alert.alert('Export Error', err.message || 'Could not export screenshots.');
+    } finally {
+      setIsExporting(false);
+      setExportProgressText('');
+    }
+  };
+
+  // Filter lines by search query
   const filteredLines = useMemo(() => {
     if (!project) return [];
     if (!searchQuery.trim()) return project.lines;
     const q = searchQuery.toLowerCase().trim();
     return project.lines.filter(
-      (l) => l.text.toLowerCase().includes(q) || l.formattedStart.includes(q)
+      (l) => l.text.toLowerCase().includes(q) || (l.formattedStart && l.formattedStart.includes(q))
     );
   }, [project, searchQuery]);
 
+  const boundLinesCount = useMemo(() => {
+    if (!project) return 0;
+    return project.lines.filter((l) => !!l.boundFrame?.uri).length;
+  }, [project]);
+
   const handleResetProject = () => {
-    Alert.alert('New Project', 'Load another video and subtitle file?', [
+    Alert.alert('New Project', 'Load another video and script?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Load New',
@@ -211,15 +267,13 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.bg }]}>
-
-
       <FlatList
-        data={filteredLines}
+        data={project ? filteredLines : []}
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View>
-            {/* Minimal Input Selection (When no project loaded) */}
+            {/* Input Selection Card (When no project is loaded) */}
             {!project && (
               <View
                 style={[
@@ -254,12 +308,12 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
                     ]}
                     numberOfLines={1}
                   >
-                    {videoUri ? videoName : 'Select Video'}
+                    {videoUri ? videoName : 'Select Video File'}
                   </Text>
                   {videoUri && <Ionicons name="checkmark-circle" size={18} color={colors.cyan} />}
                 </TouchableOpacity>
 
-                {/* 2. Subtitle Selection */}
+                {/* 2. Subtitle or TXT Script Selection */}
                 <View style={styles.subtitleRow}>
                   <TouchableOpacity
                     style={[
@@ -285,7 +339,8 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
                       ]}
                       numberOfLines={1}
                     >
-                      {subtitleFileName || (subtitleContent ? 'Subtitles Loaded' : 'Select Subtitles')}
+                      {subtitleFileName ||
+                        (subtitleContent ? 'Subtitles / Script Loaded' : 'Select .srt, .vtt, or .txt')}
                     </Text>
                     {subtitleContent && <Ionicons name="checkmark-circle" size={18} color={colors.cyan} />}
                   </TouchableOpacity>
@@ -306,7 +361,7 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
                   </TouchableOpacity>
                 </View>
 
-                {/* 3. Rate Stepper (+ / - symbol, no verbose text) */}
+                {/* 3. Extraction Rate Stepper (1 to 5 FPS) */}
                 <View
                   style={[
                     styles.stepperContainer,
@@ -318,7 +373,7 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
                 >
                   <View style={styles.stepperLabelRow}>
                     <Ionicons name="flash-outline" size={18} color={colors.cyan} />
-                    <Text style={[styles.stepperLabelText, { color: colors.text }]}>Rate</Text>
+                    <Text style={[styles.stepperLabel, { color: colors.text }]}>Rate</Text>
                   </View>
 
                   <View style={styles.stepperControls}>
@@ -328,14 +383,13 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
                         {
                           backgroundColor: colors.card,
                           borderColor: colors.cardBorder,
-                          opacity: fps <= 1 ? 0.35 : 1,
+                          opacity: fps <= 1 ? 0.3 : 1,
                         },
                       ]}
                       disabled={fps <= 1}
                       onPress={() => setFps((prev) => Math.max(1, prev - 1))}
-                      activeOpacity={0.7}
                     >
-                      <Ionicons name="remove" size={18} color={colors.text} />
+                      <Ionicons name="remove" size={16} color={colors.text} />
                     </TouchableOpacity>
 
                     <View style={styles.stepValueBadge}>
@@ -349,78 +403,129 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
                         {
                           backgroundColor: colors.card,
                           borderColor: colors.cardBorder,
-                          opacity: fps >= 5 ? 0.35 : 1,
+                          opacity: fps >= 5 ? 0.3 : 1,
                         },
                       ]}
                       disabled={fps >= 5}
                       onPress={() => setFps((prev) => Math.min(5, prev + 1))}
-                      activeOpacity={0.7}
                     >
-                      <Ionicons name="add" size={18} color={colors.text} />
+                      <Ionicons name="add" size={16} color={colors.text} />
                     </TouchableOpacity>
                   </View>
                 </View>
 
-                {/* Live Progress Bar (foreground + background notification) */}
+                {/* Processing Indicator */}
                 {isProcessing && processProgress && (
-                  <View style={[styles.progressBox, { backgroundColor: colors.cyan + '15' }]}>
+                  <View
+                    style={[
+                      styles.progressBox,
+                      {
+                        backgroundColor: colors.inputBg,
+                        borderColor: colors.inputBorder,
+                      },
+                    ]}
+                  >
                     <ActivityIndicator size="small" color={colors.cyan} style={{ marginRight: 10 }} />
                     <View style={{ flex: 1 }}>
-                      <Text style={[styles.progressText, { color: colors.cyan }]}>
-                        Extracting ({processProgress.percent}%)
-                      </Text>
-                      <Text style={[styles.progressSubText, { color: colors.textMuted }]}>
-                        Line {processProgress.currentLine} of {processProgress.totalLines}
-                      </Text>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
+                        <Text style={[styles.progressText, { color: colors.text }]}>
+                          Extracting Video Screenshots ({processProgress.percent}%)
+                        </Text>
+                        <Text style={[styles.progressCounter, { color: colors.cyan }]}>
+                          Shot {processProgress.currentShot} of {processProgress.totalShots}
+                        </Text>
+                      </View>
+                      <View style={[styles.progressBarTrack, { backgroundColor: colors.cardBorder }]}>
+                        <View
+                          style={[
+                            styles.progressBarFill,
+                            {
+                              backgroundColor: colors.cyan,
+                              width: `${processProgress.percent}%`,
+                            },
+                          ]}
+                        />
+                      </View>
                     </View>
                   </View>
                 )}
 
-                {/* Action Button: Extract */}
+                {/* Extract Button */}
                 <TouchableOpacity
                   style={[
                     styles.startBtn,
                     {
                       backgroundColor: colors.btnPrimaryBg,
-                      opacity: videoUri && subtitleContent && !isProcessing ? 1 : 0.5,
+                      opacity: videoUri && subtitleContent.trim() && !isProcessing ? 1 : 0.5,
                     },
                   ]}
+                  disabled={!videoUri || !subtitleContent.trim() || isProcessing}
                   onPress={handleStartProcessing}
-                  disabled={!videoUri || !subtitleContent || isProcessing}
                   activeOpacity={0.8}
                 >
                   {isProcessing ? (
-                    <ActivityIndicator size="small" color={colors.btnPrimaryText} style={{ marginRight: 8 }} />
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <ActivityIndicator size="small" color={colors.btnPrimaryText} />
+                      <Text style={[styles.startBtnText, { color: colors.btnPrimaryText }]}>
+                        Extracting Frames...
+                      </Text>
+                    </View>
                   ) : (
-                    <Ionicons name="sparkles" size={18} color={colors.btnPrimaryText} style={{ marginRight: 8 }} />
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Ionicons name="sparkles" size={18} color={colors.btnPrimaryText} />
+                      <Text style={[styles.startBtnText, { color: colors.btnPrimaryText }]}>
+                        Extract Video Screenshots
+                      </Text>
+                    </View>
                   )}
-                  <Text style={[styles.startBtnText, { color: colors.btnPrimaryText }]}>
-                    {isProcessing ? 'Extracting...' : 'Extract'}
-                  </Text>
                 </TouchableOpacity>
               </View>
             )}
 
-            {/* When Project is Loaded: Show Interactive Viewer */}
+            {/* Interactive Top Canvas & Frame Scrubber (When project IS loaded) */}
             {project && (
-              <>
+              <View>
+                {/* Header Progress Counter */}
+                <View style={[styles.boundProgressCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                  <View style={styles.boundProgressHeader}>
+                    <Text style={[styles.boundProgressTitle, { color: colors.text }]}>
+                      Locked Screenshots: <Text style={{ color: colors.cyan }}>{boundLinesCount}</Text> of {project.lines.length} lines
+                    </Text>
+                    <Text style={[styles.boundProgressPercent, { color: colors.textMuted }]}>
+                      {Math.round((boundLinesCount / project.lines.length) * 100)}%
+                    </Text>
+                  </View>
+                  <View style={[styles.progressBarTrack, { backgroundColor: colors.inputBg }]}>
+                    <View
+                      style={[
+                        styles.progressBarFill,
+                        {
+                          backgroundColor: boundLinesCount === project.lines.length ? '#10B981' : colors.cyan,
+                          width: `${(boundLinesCount / project.lines.length) * 100}%`,
+                        },
+                      ]}
+                    />
+                  </View>
+                </View>
+
+                {/* Top Canvas & Filmstrip Viewer */}
                 <ClipodaViewer
                   lines={project.lines}
+                  allFrames={project.allFrames}
                   activeLineIndex={activeLineIndex}
                   onSelectLine={(idx) => setActiveLineIndex(idx)}
+                  onBindFrameToLine={handleBindFrameToLine}
                   colors={colors}
                   theme={theme}
                   videoName={project.videoName}
                   onResetProject={handleResetProject}
                 />
 
-                {/* Search Bar & Subtitle Lines List Header */}
+                {/* Lines List Header & Search */}
                 <View style={styles.listSectionHeader}>
-                  <View style={styles.listHeaderRow}>
-                    <Text style={[styles.listTitle, { color: colors.text }]}>
-                      Lines ({filteredLines.length})
-                    </Text>
-                  </View>
+                  <Text style={[styles.listTitle, { color: colors.text }]}>
+                    Lines to Match ({filteredLines.length}):
+                  </Text>
 
                   <View
                     style={[
@@ -431,89 +536,156 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ onExit, theme, colors 
                       },
                     ]}
                   >
-                    <Ionicons name="search-outline" size={16} color={colors.textMuted} style={{ marginRight: 6 }} />
+                    <Ionicons name="search" size={14} color={colors.textMuted} style={{ marginRight: 6 }} />
                     <TextInput
                       style={[styles.searchInput, { color: colors.text }]}
-                      placeholder="Search subtitle or timestamp..."
+                      placeholder="Search lines..."
                       placeholderTextColor={colors.textMuted}
                       value={searchQuery}
                       onChangeText={setSearchQuery}
                     />
-                    {searchQuery.length > 0 && (
+                    {searchQuery ? (
                       <TouchableOpacity onPress={() => setSearchQuery('')}>
                         <Ionicons name="close-circle" size={16} color={colors.textMuted} />
                       </TouchableOpacity>
-                    )}
+                    ) : null}
                   </View>
                 </View>
-              </>
+              </View>
             )}
           </View>
         }
         renderItem={({ item }) => {
           const isSelected = activeLineIndex === item.index;
+          const isBound = !!item.boundFrame?.uri;
+
           return (
             <TouchableOpacity
-              onPress={() => setActiveLineIndex(item.index)}
-              activeOpacity={0.7}
               style={[
-                styles.lineCardItem,
+                styles.lineCard,
                 {
-                  backgroundColor: isSelected ? colors.cyan + '15' : colors.card,
+                  backgroundColor: isSelected ? colors.cyan + '12' : colors.card,
                   borderColor: isSelected ? colors.cyan : colors.cardBorder,
-                  borderWidth: isSelected ? 1.5 : 1,
                 },
               ]}
+              onPress={() => setActiveLineIndex(item.index)}
+              activeOpacity={0.8}
             >
-              <View style={styles.lineCardTop}>
-                <View style={[styles.lineNumBadge, { backgroundColor: isSelected ? colors.cyan : colors.inputBg }]}>
-                  <Text
-                    style={[
-                      styles.lineNumText,
-                      { color: isSelected ? '#000000' : colors.textMuted },
-                    ]}
-                  >
-                    #{item.index + 1}
-                  </Text>
-                </View>
-
-                <View style={styles.lineTimeRow}>
-                  <Ionicons name="time-outline" size={12} color={colors.cyan} style={{ marginRight: 3 }} />
-                  <Text style={[styles.lineTimeText, { color: colors.cyan }]}>
-                    {item.formattedStart} - {item.formattedEnd}
-                  </Text>
-                </View>
-
-                <View style={[styles.shotsCountBadge, { backgroundColor: colors.cyan + '18', borderColor: colors.cyan + '30', borderWidth: 1 }]}>
-                  <Ionicons name="camera-outline" size={11} color={colors.cyan} style={{ marginRight: 3 }} />
-                  <Text style={[styles.shotsCountText, { color: colors.cyan, fontWeight: '700' }]}>
-                    {item.frames.length} {item.frames.length === 1 ? 'shot' : 'shots'}
-                  </Text>
-                </View>
+              {/* Left: Thumbnail of bound screenshot */}
+              <View style={styles.lineCardThumbContainer}>
+                {isBound ? (
+                  <Image source={{ uri: item.boundFrame!.uri }} style={styles.lineCardThumb} />
+                ) : (
+                  <View style={[styles.lineCardThumbPlaceholder, { backgroundColor: colors.inputBg }]}>
+                    <Ionicons name="image-outline" size={20} color={colors.textMuted} />
+                  </View>
+                )}
+                {isBound && (
+                  <View style={styles.lineCardLockBadge}>
+                    <Ionicons name="lock-closed" size={9} color="#FFF" />
+                  </View>
+                )}
               </View>
 
-              <Text
-                style={[
-                  styles.lineCardText,
-                  { color: isSelected ? colors.text : colors.textMuted },
-                ]}
-                numberOfLines={2}
-              >
-                "{item.text}"
-              </Text>
+              {/* Middle: Line Details & Text */}
+              <View style={styles.lineCardMiddle}>
+                <View style={styles.lineCardMetaRow}>
+                  <View
+                    style={[
+                      styles.lineNumBadge,
+                      {
+                        backgroundColor: isSelected ? colors.cyan : colors.inputBg,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.lineNumText,
+                        { color: isSelected ? '#000' : colors.text },
+                      ]}
+                    >
+                      Line {item.index + 1}
+                    </Text>
+                  </View>
+
+                  {isBound ? (
+                    <Text style={styles.lineBoundStatus}>
+                      ✓ Shot #{item.boundFrame!.index + 1} ({item.boundFrame!.formattedTime})
+                    </Text>
+                  ) : (
+                    <Text style={[styles.lineUnboundStatus, { color: colors.textMuted }]}>
+                      Not locked yet
+                    </Text>
+                  )}
+                </View>
+
+                <Text style={[styles.lineText, { color: colors.text }]} numberOfLines={2}>
+                  "{item.text}"
+                </Text>
+              </View>
+
+              {/* Right: Selection arrow */}
+              <Ionicons
+                name={isSelected ? 'radio-button-on' : 'chevron-forward'}
+                size={18}
+                color={isSelected ? colors.cyan : colors.textMuted}
+              />
             </TouchableOpacity>
           );
         }}
-        contentContainerStyle={{ paddingBottom: 40 }}
+        ListEmptyComponent={
+          project && filteredLines.length === 0 ? (
+            <View style={styles.emptyContainer}>
+              <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+                No lines match your search query.
+              </Text>
+            </View>
+          ) : null
+        }
+        contentContainerStyle={{ paddingBottom: 100 }}
       />
+
+      {/* 6. BOTTOM STICKY BAR: Save Bound Screenshots Sequential ZIP */}
+      {project && (
+        <View style={[styles.bottomSaveBar, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+          <TouchableOpacity
+            style={[
+              styles.saveZipButton,
+              {
+                backgroundColor: boundLinesCount > 0 ? colors.cyan : colors.inputBg,
+                opacity: boundLinesCount > 0 && !isExporting ? 1 : 0.45,
+              },
+            ]}
+            disabled={boundLinesCount === 0 || isExporting}
+            onPress={handleExportBoundScreenshots}
+            activeOpacity={0.85}
+          >
+            {isExporting ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <ActivityIndicator size="small" color="#000" />
+                <Text style={[styles.saveZipButtonText, { color: '#000' }]}>
+                  {exportProgressText || 'Saving ZIP...'}
+                </Text>
+              </View>
+            ) : (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Ionicons name="archive" size={20} color="#000" />
+                <Text style={[styles.saveZipButtonText, { color: '#000' }]}>
+                  Save Bound Screenshots ({boundLinesCount} Files in Sequence: 1, 2, 3...)
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* Paste Subtitles Modal */}
       <PasteSubtitlesModal
         visible={pasteModalVisible}
         onClose={() => setPasteModalVisible(false)}
-        onSubmit={(text) => {
-          setSubtitleContent(text);
-          setSubtitleFileName('Custom Pasted Subtitles');
+        onSubmit={(pasted) => {
+          setSubtitleContent(pasted);
+          setSubtitleFileName('Pasted Script');
           setProject(null);
         }}
         colors={colors}
@@ -527,35 +699,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  projectTopBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-  },
-  projectTopTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  projectTopMeta: {
-    fontSize: 11,
-    marginTop: 1,
-  },
-  newProjectBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-    gap: 4,
-  },
-  newProjectText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
   inputCard: {
     margin: 16,
     borderRadius: 16,
@@ -566,20 +709,20 @@ const styles = StyleSheet.create({
   minimalPicker: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 12,
-    borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
     gap: 10,
   },
   minimalPickerText: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '600',
   },
   subtitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   minimalPasteBtn: {
     flexDirection: 'row',
@@ -588,38 +731,38 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: 12,
     borderWidth: 1,
-    gap: 4,
+    gap: 6,
   },
   minimalPasteText: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 13,
+    fontWeight: '700',
   },
   stepperContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: 12,
     borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
   },
   stepperLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
-  stepperLabelText: {
-    fontSize: 13,
+  stepperLabel: {
+    fontSize: 14,
     fontWeight: '600',
   },
   stepperControls: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
   },
   stepBtn: {
-    width: 34,
-    height: 34,
+    width: 32,
+    height: 32,
     borderRadius: 8,
     borderWidth: 1,
     alignItems: 'center',
@@ -628,51 +771,81 @@ const styles = StyleSheet.create({
   stepValueBadge: {
     flexDirection: 'row',
     alignItems: 'baseline',
-    gap: 2,
-    minWidth: 42,
-    justifyContent: 'center',
+    gap: 3,
   },
   stepValueNumber: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '800',
-    fontVariant: ['tabular-nums'],
   },
   stepValueUnit: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: 12,
   },
   progressBox: {
     flexDirection: 'row',
     alignItems: 'center',
     padding: 12,
-    borderRadius: 10,
+    borderRadius: 12,
+    borderWidth: 1,
   },
   progressText: {
     fontSize: 12,
+    fontWeight: '600',
+  },
+  progressCounter: {
+    fontSize: 11,
     fontWeight: '700',
   },
-  progressSubText: {
-    fontSize: 11,
-    marginTop: 2,
+  progressBarTrack: {
+    height: 6,
+    borderRadius: 3,
+    overflow: 'hidden',
+    marginTop: 4,
+  },
+  progressBarFill: {
+    height: '100%',
+    borderRadius: 3,
   },
   startBtn: {
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 13,
+    paddingVertical: 14,
     borderRadius: 12,
+    marginTop: 4,
   },
   startBtnText: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
+  },
+  boundProgressCard: {
+    marginHorizontal: 16,
+    marginTop: 10,
+    marginBottom: 4,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  boundProgressHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  boundProgressTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  boundProgressPercent: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   listSectionHeader: {
     paddingHorizontal: 16,
-    marginTop: 8,
-    marginBottom: 10,
-  },
-  listHeaderRow: {
-    marginBottom: 6,
+    paddingTop: 14,
+    paddingBottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
   },
   listTitle: {
     fontSize: 14,
@@ -681,27 +854,64 @@ const styles = StyleSheet.create({
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: 10,
     borderWidth: 1,
+    flex: 1,
+    maxWidth: 200,
   },
   searchInput: {
     flex: 1,
-    fontSize: 13,
-    paddingVertical: 0,
+    fontSize: 12,
+    padding: 0,
   },
-  lineCardItem: {
-    marginHorizontal: 16,
-    marginBottom: 8,
-    borderRadius: 12,
-    padding: 12,
-  },
-  lineCardTop: {
+  lineCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 6,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    padding: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 12,
+  },
+  lineCardThumbContainer: {
+    width: 52,
+    height: 52,
+    borderRadius: 8,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  lineCardThumb: {
+    width: '100%',
+    height: '100%',
+  },
+  lineCardThumbPlaceholder: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lineCardLockBadge: {
+    position: 'absolute',
+    top: 2,
+    right: 2,
+    backgroundColor: '#10B981',
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lineCardMiddle: {
+    flex: 1,
+  },
+  lineCardMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
+    marginBottom: 4,
   },
   lineNumBadge: {
     paddingHorizontal: 6,
@@ -709,33 +919,47 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   lineNumText: {
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  lineTimeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  lineTimeText: {
     fontSize: 11,
     fontWeight: '700',
-    fontVariant: ['tabular-nums'],
   },
-  shotsCountBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-    marginLeft: 'auto',
-  },
-  shotsCountText: {
-    fontSize: 10,
+  lineBoundStatus: {
+    fontSize: 11,
+    color: '#10B981',
     fontWeight: '600',
   },
-  lineCardText: {
+  lineUnboundStatus: {
+    fontSize: 11,
+  },
+  lineText: {
     fontSize: 13,
     lineHeight: 18,
-    fontWeight: '500',
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    paddingVertical: 32,
+  },
+  emptyText: {
+    fontSize: 13,
+  },
+  bottomSaveBar: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 24,
+    borderTopWidth: 1,
+  },
+  saveZipButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    borderRadius: 14,
+  },
+  saveZipButtonText: {
+    fontSize: 14,
+    fontWeight: '800',
   },
 });

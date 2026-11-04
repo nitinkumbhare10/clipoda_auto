@@ -24,7 +24,6 @@ export const PasteSubtitlesModal: React.FC<ModalProps> = ({
   onClose,
   onSubmit,
   colors,
-  theme,
 }) => {
   const [text, setText] = useState('');
 
@@ -38,7 +37,13 @@ Today we are checking out Clipoda screenshots and subtitles.
 
 3
 00:00:08,500 --> 00:00:12,000
-Every second generates 2 high quality frame captures automatically!`;
+Every second generates high quality frame captures automatically!`;
+
+  const sampleTXT = `Line 1: Welcome to Clipoda video screenshot tool!
+
+Line 2: Each line separated by a newline gap is automatically captured.
+
+Line 3: Select and lock your favorite screenshot for each line, then save as sequential ZIP!`;
 
   const handleSubmit = () => {
     if (!text.trim()) return;
@@ -67,7 +72,7 @@ Every second generates 2 high quality frame captures automatically!`;
               <View style={[styles.iconCircle, { backgroundColor: colors.cyan + '20' }]}>
                 <Ionicons name="document-text-outline" size={18} color={colors.cyan} />
               </View>
-              <Text style={[styles.title, { color: colors.text }]}>Paste VTT / SRT Text</Text>
+              <Text style={[styles.title, { color: colors.text }]}>Paste Subtitles / Script</Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
               <Ionicons name="close" size={20} color={colors.textMuted} />
@@ -75,16 +80,26 @@ Every second generates 2 high quality frame captures automatically!`;
           </View>
 
           <Text style={[styles.subtitle, { color: colors.textMuted }]}>
-            Paste your standard SRT, WebVTT, or timestamped dialog lines.
+            Paste SRT, WebVTT, or plain TXT script (each dialogue separated by a newline gap).
           </Text>
 
-          <TouchableOpacity
-            onPress={() => setText(sampleSRT)}
-            style={[styles.sampleBtn, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}
-          >
-            <Ionicons name="sparkles-outline" size={13} color={colors.cyan} />
-            <Text style={[styles.sampleBtnText, { color: colors.cyan }]}>Fill Sample SRT</Text>
-          </TouchableOpacity>
+          <View style={styles.sampleButtonGroup}>
+            <TouchableOpacity
+              onPress={() => setText(sampleSRT)}
+              style={[styles.sampleBtn, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}
+            >
+              <Ionicons name="sparkles-outline" size={13} color={colors.cyan} />
+              <Text style={[styles.sampleBtnText, { color: colors.cyan }]}>Fill Sample SRT</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => setText(sampleTXT)}
+              style={[styles.sampleBtn, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}
+            >
+              <Ionicons name="code-working-outline" size={13} color={colors.cyan} />
+              <Text style={[styles.sampleBtnText, { color: colors.cyan }]}>Fill Sample TXT</Text>
+            </TouchableOpacity>
+          </View>
 
           <TextInput
             style={[
@@ -95,7 +110,7 @@ Every second generates 2 high quality frame captures automatically!`;
                 color: colors.text,
               },
             ]}
-            placeholder="1&#10;00:00:01,000 --> 00:00:04,000&#10;Dialog line text here..."
+            placeholder="Paste SRT/VTT format or plain TXT lines:&#10;&#10;Line 1: First line text...&#10;&#10;Line 2: Second line text..."
             placeholderTextColor={colors.textMuted}
             multiline
             numberOfLines={8}
@@ -124,7 +139,7 @@ Every second generates 2 high quality frame captures automatically!`;
               ]}
             >
               <Text style={[styles.btnText, { color: colors.btnPrimaryText, fontWeight: '700' }]}>
-                Use Subtitles
+                Use Text
               </Text>
             </TouchableOpacity>
           </View>
@@ -174,16 +189,20 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     marginBottom: 10,
   },
+  sampleButtonGroup: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+    flexWrap: 'wrap',
+  },
   sampleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: 8,
     borderWidth: 1,
     gap: 4,
-    marginBottom: 10,
   },
   sampleBtnText: {
     fontSize: 12,

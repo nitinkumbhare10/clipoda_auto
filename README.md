@@ -64,11 +64,32 @@ npx expo start --web
 
 ---
 
+---
+
+## 📦 Downloads & Builds
+
+### 📱 Android APK (Expo EAS)
+- **APK Download**: [vTDb1xuKS56qJQEyaXaeI7iHHuzPM2Tc-PNln7r33VA.apk](https://expo.dev/artifacts/eas/vTDb1xuKS56qJQEyaXaeI7iHHuzPM2Tc-PNln7r33VA.apk)
+- **EAS Build ID**: `e0c6ccc6-9dfc-437f-a6e1-3b01801863a0`
+
+### 💻 Windows Desktop (.exe)
+- **Direct Downloads Path**: [`/home/solitude/Downloads/Clipoda.exe`](file:///home/solitude/Downloads/Clipoda.exe) (~78 MB)
+- **Standalone Portable Executable**: [`desktop/dist-electron/Clipoda 1.0.0.exe`](file:///home/solitude/Desktop/Micro%20Saas/Apps/clipoda/desktop/dist-electron/Clipoda%201.0.0.exe) (~78 MB)
+- **Pre-packaged Zip**: [`desktop/dist-electron/Clipoda-1.0.0-win-x64.zip`](file:///home/solitude/Desktop/Micro%20Saas/Apps/clipoda/desktop/dist-electron/Clipoda-1.0.0-win-x64.zip) (~114 MB)
+- **Unpacked Folder**: [`desktop/dist-electron/win-unpacked/`](file:///home/solitude/Desktop/Micro%20Saas/Apps/clipoda/desktop/dist-electron/win-unpacked)
+
+---
+
 ## 📁 Project Structure
 
 ```
 clipoda/
 ├── assets/                  # App icons, splash screens, adaptive icons
+├── desktop/                 # Windows Desktop Electron application
+│   ├── assets/              # Desktop icon.ico and icon.png
+│   ├── dist-electron/       # Built Windows executables (.exe and .zip)
+│   ├── electron/            # Electron main & preload scripts
+│   └── src/                 # React 18 + Vite frontend
 ├── patches/                 # Expo video thumbnail millisecond seeking patch
 │   └── expo-video-thumbnails+9.0.3.patch
 ├── plugins/                 # Custom Expo config plugins

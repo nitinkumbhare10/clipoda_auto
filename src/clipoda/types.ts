@@ -1,21 +1,20 @@
 export interface ClipodaFrame {
   id: string;
+  index: number; // 0, 1, 2... global index in video
   timeMs: number; // in milliseconds
   formattedTime: string; // e.g. "00:04.50"
   uri: string; // File URI of screenshot image
-  lineIndex: number; // Corresponding subtitle line index
-  frameIndexInLine: number; // 0, 1, 2...
 }
 
 export interface SubtitleLine {
   id: string;
   index: number; // 0, 1, 2...
-  startTimeMs: number;
-  endTimeMs: number;
-  formattedStart: string; // e.g. "00:02"
-  formattedEnd: string; // e.g. "00:05"
   text: string;
-  frames: ClipodaFrame[]; // screenshots captured for this line
+  startTimeMs?: number;
+  endTimeMs?: number;
+  formattedStart?: string;
+  formattedEnd?: string;
+  boundFrame?: ClipodaFrame | null; // The screenshot locked/bound to this line
 }
 
 export interface ClipodaProject {

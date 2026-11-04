@@ -1,5 +1,8 @@
+import * as FileSystem from 'expo-file-system';
 import * as Notifications from 'expo-notifications';
+import * as Sharing from 'expo-sharing';
 import * as VideoThumbnails from 'expo-video-thumbnails';
+import JSZip from 'jszip';
 import { Platform } from 'react-native';
 import { ClipodaFrame, ClipodaProject, SubtitleLine } from '../types';
 
@@ -42,10 +45,8 @@ export class NotificationProgressManager {
     }
   }
 
-  static async updateProgress(percent: number, currentLine: number, totalLines: number): Promise<void> {
+  static async updateProgress(percent: number, currentShot: number, totalShots: number): Promise<void> {
     const now = Date.now();
-    // Silent progress update: ONLY at 10% milestone jumps (10%, 20%, 30%, etc.)
-    // and at least 2.5 seconds apart to prevent any sound or alert spam!
     const milestone = Math.floor(percent / 10) * 10;
     if (milestone <= this.lastReportedPercent && percent < 100) {
       return;
@@ -62,7 +63,7 @@ export class NotificationProgressManager {
         identifier: 'clipoda_ongoing_progress',
         content: {
           title: 'Clipoda Extraction Progress',
-          body: `${milestone}% completed • Line ${currentLine} of ${totalLines}`,
+          body: `${milestone}% completed • Shot ${currentShot} of ${totalShots}`,
           priority: Notifications.AndroidNotificationPriority.LOW,
           sticky: true,
           sound: false,
@@ -75,14 +76,14 @@ export class NotificationProgressManager {
     }
   }
 
-  static async completeProgress(totalLines: number, totalFrames: number): Promise<void> {
+  static async completeProgress(totalFrames: number): Promise<void> {
     try {
       await this.ensureChannel();
       await Notifications.scheduleNotificationAsync({
         identifier: 'clipoda_ongoing_progress',
         content: {
           title: 'Clipoda Extraction Complete!',
-          body: `${totalFrames} screenshots ready across ${totalLines} subtitle lines.`,
+          body: `${totalFrames} video screenshots ready for binding.`,
           priority: Notifications.AndroidNotificationPriority.DEFAULT,
           sound: true,
           data: { silent: false },
@@ -106,10 +107,6 @@ export class NotificationProgressManager {
 export class SubtitleParser {
   /**
    * Convert timestamp string (SRT or VTT) to milliseconds
-   * Supports:
-   *  - 00:01:23,456 or 00:01:23.456
-   *  - 01:23.456 or 01:23,456
-   *  - 01:23
    */
   static parseTimeToMs(timeStr: string): number {
     if (!timeStr) return 0;
@@ -152,18 +149,27 @@ export class SubtitleParser {
   }
 
   /**
-   * Parse full SRT / VTT content into raw subtitle entries
+   * Parse full SRT / VTT / TXT content into raw subtitle entries
    */
-  static parse(content: string): Array<{ startMs: number; endMs: number; text: string }> {
+  static parse(content: string, videoDurationMs = 0): Array<{ startMs: number; endMs: number; text: string; isAutoTimed?: boolean }> {
     if (!content) return [];
+
+    const srtLines = this.parseSrtOrVtt(content);
+    if (srtLines.length > 0) {
+      return srtLines;
+    }
+
+    return this.parseTxt(content, videoDurationMs);
+  }
+
+  static parseSrtOrVtt(content: string): Array<{ startMs: number; endMs: number; text: string; isAutoTimed?: boolean }> {
     const lines = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-    const results: Array<{ startMs: number; endMs: number; text: string }> = [];
+    const results: Array<{ startMs: number; endMs: number; text: string; isAutoTimed?: boolean }> = [];
 
     let i = 0;
     while (i < lines.length) {
       const line = lines[i].trim();
 
-      // Skip empty lines, WEBVTT headers, or single numeric counter lines
       if (!line || line.startsWith('WEBVTT') || line.startsWith('NOTE') || line.startsWith('X-TIMESTAMP')) {
         i++;
         continue;
@@ -176,13 +182,11 @@ export class SubtitleParser {
         const endMs = Math.max(startMs + 500, this.parseTimeToMs(arrowMatch[2]));
         i++;
 
-        // Collect all text lines following the timestamp
         const textParts: string[] = [];
         while (i < lines.length) {
           const textLine = lines[i].trim();
-          if (!textLine) break; // End of subtitle block
-          if (textLine.includes('-->')) break; // Next timestamp
-          // Strip HTML tags like <b>, <i>, <font>
+          if (!textLine) break;
+          if (textLine.includes('-->')) break;
           const cleanText = textLine.replace(/<[^>]+>/g, '').trim();
           if (cleanText) textParts.push(cleanText);
           i++;
@@ -190,7 +194,7 @@ export class SubtitleParser {
 
         const text = textParts.join(' ');
         if (text) {
-          results.push({ startMs, endMs, text });
+          results.push({ startMs, endMs, text, isAutoTimed: false });
         }
         continue;
       }
@@ -201,7 +205,7 @@ export class SubtitleParser {
         const startMs = this.parseTimeToMs(inlineMatch[1]);
         const text = inlineMatch[2].replace(/<[^>]+>/g, '').trim();
         if (text) {
-          results.push({ startMs, endMs: startMs + 3000, text });
+          results.push({ startMs, endMs: startMs + 3000, text, isAutoTimed: false });
         }
       }
 
@@ -210,10 +214,48 @@ export class SubtitleParser {
 
     return results;
   }
+
+  static parseTxt(content: string, videoDurationMs = 0): Array<{ startMs: number; endMs: number; text: string; isAutoTimed?: boolean }> {
+    if (!content) return [];
+    const normalized = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+    if (!normalized) return [];
+
+    let rawBlocks: string[] = [];
+    if (/\n\s*\n/.test(normalized)) {
+      rawBlocks = normalized.split(/\n\s*\n/);
+    } else {
+      rawBlocks = normalized.split('\n');
+    }
+
+    const blocks = rawBlocks
+      .map((b) => b.trim())
+      .filter((b) => b.length > 0 && !b.startsWith('#') && !b.startsWith('//'));
+
+    if (blocks.length === 0) return [];
+
+    const totalLines = blocks.length;
+    const defaultDuration = videoDurationMs > 0
+      ? Math.max(1000, Math.floor(videoDurationMs / totalLines))
+      : 3000;
+
+    return blocks.map((block, index) => {
+      const cleanText = block.replace(/\n+/g, ' ').trim();
+      const startMs = index * defaultDuration;
+      const endMs = (videoDurationMs > 0 && index === totalLines - 1)
+        ? videoDurationMs
+        : startMs + defaultDuration;
+
+      return {
+        startMs,
+        endMs,
+        text: cleanText,
+        isAutoTimed: true,
+      };
+    });
+  }
 }
 
 export class VideoFrameExtractor {
-  // In-memory cache for extracted frames so repeat/overlapping requests are instant
   private static thumbnailCache = new Map<string, string>();
 
   static clearCache() {
@@ -226,7 +268,7 @@ export class VideoFrameExtractor {
   static async captureFrameAt(
     videoUri: string,
     timeMs: number,
-    quality = 0.65
+    quality = 0.7
   ): Promise<string> {
     const roundedTime = Math.max(0, Math.round(timeMs));
     const cacheKey = `${videoUri}_${roundedTime}`;
@@ -247,7 +289,7 @@ export class VideoFrameExtractor {
       console.warn(`[VideoFrameExtractor] Failed at ${roundedTime}ms:`, e?.message);
     }
 
-    // Secondary attempt: offset slightly (+50ms) if exact keyframe boundary failed
+    // Secondary attempt: offset slightly (+50ms)
     try {
       const altTime = roundedTime + 50;
       const { uri } = await VideoThumbnails.getThumbnailAsync(videoUri, {
@@ -266,33 +308,9 @@ export class VideoFrameExtractor {
   }
 
   /**
-   * Fast asynchronous worker pool to execute capture tasks concurrently
-   */
-  static async runPool<T, R>(
-    items: T[],
-    concurrency: number,
-    fn: (item: T, index: number) => Promise<R>
-  ): Promise<R[]> {
-    const results: R[] = new Array(items.length);
-    let currentIndex = 0;
-
-    const worker = async () => {
-      while (currentIndex < items.length) {
-        const idx = currentIndex++;
-        results[idx] = await fn(items[idx], idx);
-      }
-    };
-
-    const workers = Array.from({ length: Math.min(concurrency, items.length) }, () => worker());
-    await Promise.all(workers);
-    return results;
-  }
-
-  /**
-   * Process video with subtitles:
-   * 1. Calculates exact timestamps for each subtitle line based on user's fps.
-   * 2. Extracts unique screenshots for each frame along the timeline.
-   * 3. Silently updates background progress notifications.
+   * Whole Video Extraction Workflow:
+   * Extracts screenshots across the ENTIRE video at the chosen FPS (not constrained by subtitle timestamps).
+   * Also parses subtitle / script lines so the user can bind screenshots to each line.
    */
   static async processVideoWithSubtitles(
     videoUri: string,
@@ -300,128 +318,116 @@ export class VideoFrameExtractor {
     videoDurationMs: number,
     rawSubtitles: string,
     fps = 2,
-    onProgress?: (progress: { currentLine: number; totalLines: number; percent: number }) => void
+    onProgress?: (progress: { currentShot: number; totalShots: number; percent: number }) => void
   ): Promise<ClipodaProject> {
     this.clearCache();
 
-    const rawLines = SubtitleParser.parse(rawSubtitles);
+    // 1. Parse Subtitle / Script Lines
+    const rawLines = SubtitleParser.parse(rawSubtitles, videoDurationMs);
     if (rawLines.length === 0) {
-      throw new Error('No valid subtitle lines found in the SRT / VTT file.');
+      throw new Error('No valid subtitle or script lines found.');
     }
 
-    const safeFps = Math.max(1, Math.min(5, fps)); // Between 1 and 5 screenshots/sec
-    const stepMs = Math.round(1000 / safeFps); // e.g. 500ms for 2 fps, 1000ms for 1 fps
-
-    const lines: SubtitleLine[] = [];
-    const allFrames: ClipodaFrame[] = [];
-    const totalLines = rawLines.length;
-
-    // Phase 1: Compute timestamps for each line according to its exact time range
-    interface PendingCapture {
-      lineIndex: number;
-      frameIndex: number;
-      timeMs: number;
-      frameRef: ClipodaFrame;
+    if (videoDurationMs > 0 && rawLines.some((l) => l.isAutoTimed)) {
+      const slotMs = Math.floor(videoDurationMs / rawLines.length);
+      rawLines.forEach((l, idx) => {
+        l.startMs = idx * slotMs;
+        l.endMs = idx === rawLines.length - 1 ? Math.floor(videoDurationMs) : (idx + 1) * slotMs;
+      });
     }
-    const pendingCaptures: PendingCapture[] = [];
 
-    for (let lineIdx = 0; lineIdx < totalLines; lineIdx++) {
-      const raw = rawLines[lineIdx];
-      const startMs = Math.max(0, raw.startMs);
-      const endMs = Math.max(startMs + 500, raw.endMs);
-      const durationMs = endMs - startMs;
+    // 2. Compute sample timestamps across the entire video
+    const safeFps = Math.max(1, Math.min(5, fps));
+    const stepMs = Math.round(1000 / safeFps);
+    const effectiveDurationMs = Math.max(1000, videoDurationMs || 10000);
 
-      // Sample timestamps during this line's duration
-      const sampleTimes: number[] = [];
-      for (let t = startMs; t < endMs; t += stepMs) {
+    const sampleTimes: number[] = [];
+    for (let t = 0; t < effectiveDurationMs; t += stepMs) {
+      sampleTimes.push(t);
+    }
+    if (sampleTimes.length === 0) {
+      sampleTimes.push(0);
+    }
+
+    // Safety limit to avoid running out of mobile RAM if video is extremely long
+    // If frames > 500, adjust step to sample around 400 frames
+    if (sampleTimes.length > 500) {
+      const adjustedStep = Math.ceil(effectiveDurationMs / 400);
+      sampleTimes.length = 0;
+      for (let t = 0; t < effectiveDurationMs; t += adjustedStep) {
         sampleTimes.push(t);
       }
-
-      // If line duration is very short, ensure we take at least `safeFps` frames or at least 2 frames
-      if (sampleTimes.length < Math.min(2, safeFps)) {
-        sampleTimes.length = 0;
-        const step = Math.max(120, Math.floor(durationMs / Math.max(1, safeFps)));
-        for (let s = 0; s < safeFps; s++) {
-          sampleTimes.push(startMs + s * step);
-        }
-      }
-
-      const lineFrames: ClipodaFrame[] = [];
-
-      for (let fIdx = 0; fIdx < sampleTimes.length; fIdx++) {
-        const timeMs = sampleTimes[fIdx];
-        const frame: ClipodaFrame = {
-          id: `frame_${lineIdx}_${fIdx}_${timeMs}`,
-          timeMs,
-          formattedTime: SubtitleParser.formatMs(timeMs, true),
-          uri: '',
-          lineIndex: lineIdx,
-          frameIndexInLine: fIdx,
-        };
-
-        lineFrames.push(frame);
-        allFrames.push(frame);
-        pendingCaptures.push({
-          lineIndex: lineIdx,
-          frameIndex: fIdx,
-          timeMs,
-          frameRef: frame,
-        });
-      }
-
-      const subLine: SubtitleLine = {
-        id: `line_${lineIdx}`,
-        index: lineIdx,
-        startTimeMs: startMs,
-        endTimeMs: endMs,
-        formattedStart: SubtitleParser.formatMs(startMs),
-        formattedEnd: SubtitleParser.formatMs(endMs),
-        text: raw.text,
-        frames: lineFrames,
-      };
-
-      lines.push(subLine);
     }
 
-    // Phase 2: Sequential chronological extraction of every screenshot
-    // Chronological order ensures Android hardware video decoder seeks forward naturally without frame collisions or dropped seeks
-    let completedShots = 0;
-    const totalShots = pendingCaptures.length;
+    const allFrames: ClipodaFrame[] = [];
+    const totalShots = sampleTimes.length;
 
     try {
-      for (const task of pendingCaptures) {
-        task.frameRef.uri = await this.captureFrameAt(videoUri, task.timeMs, 0.65);
-        completedShots++;
+      for (let i = 0; i < totalShots; i++) {
+        const timeMs = sampleTimes[i];
+        const uri = await this.captureFrameAt(videoUri, timeMs, 0.7);
 
-        if (totalShots > 0) {
-          const currentLine = Math.min(totalLines, Math.floor((completedShots / totalShots) * totalLines) + 1);
-          const percent = Math.round((completedShots / totalShots) * 100);
+        const frame: ClipodaFrame = {
+          id: `frame_${i}_${timeMs}`,
+          index: i,
+          timeMs,
+          formattedTime: SubtitleParser.formatMs(timeMs, true),
+          uri,
+        };
+        allFrames.push(frame);
 
-          if (onProgress) {
-            onProgress({
-              currentLine,
-              totalLines,
-              percent,
-            });
-          }
+        const currentShot = i + 1;
+        const percent = Math.round((currentShot / totalShots) * 100);
 
-          // Silent notification drawer update (only at 10% milestone marks)
-          NotificationProgressManager.updateProgress(percent, currentLine, totalLines);
+        if (onProgress) {
+          onProgress({ currentShot, totalShots, percent });
         }
+
+        NotificationProgressManager.updateProgress(percent, currentShot, totalShots);
       }
 
-      // Notify completion once at the end
-      await NotificationProgressManager.completeProgress(lines.length, allFrames.length);
+      await NotificationProgressManager.completeProgress(allFrames.length);
     } catch (err) {
       await NotificationProgressManager.dismissProgress();
       throw err;
     }
 
+    // 3. Create Subtitle Lines (initially with smart suggested bound frame based on timestamp)
+    const lines: SubtitleLine[] = rawLines.map((raw, idx) => {
+      // Find the closest frame to the line's start time as an initial suggestion
+      let suggestedFrame: ClipodaFrame | null = null;
+      if (allFrames.length > 0) {
+        const targetTime = raw.startMs;
+        let closest = allFrames[0];
+        let minDiff = Math.abs(closest.timeMs - targetTime);
+
+        for (let f = 1; f < allFrames.length; f++) {
+          const diff = Math.abs(allFrames[f].timeMs - targetTime);
+          if (diff < minDiff) {
+            minDiff = diff;
+            closest = allFrames[f];
+          }
+        }
+        suggestedFrame = closest;
+      }
+
+      return {
+        id: `line_${idx}`,
+        index: idx,
+        text: raw.text,
+        startTimeMs: raw.startMs,
+        endTimeMs: raw.endMs,
+        formattedStart: SubtitleParser.formatMs(raw.startMs),
+        formattedEnd: SubtitleParser.formatMs(raw.endMs),
+        boundFrame: suggestedFrame, // Smart initial binding which user can easily change or lock
+      };
+    });
+
     return {
       id: `project_${Date.now()}`,
       videoUri,
       videoName,
-      videoDurationMs,
+      videoDurationMs: effectiveDurationMs,
       fps: safeFps,
       totalLines: lines.length,
       totalFrames: allFrames.length,
@@ -429,5 +435,75 @@ export class VideoFrameExtractor {
       allFrames,
       createdAt: new Date().toISOString(),
     };
+  }
+
+  /**
+   * Export ONLY bound screenshots into a ZIP file renamed in sequential order:
+   * 1.jpg, 2.jpg, 3.jpg, 4.jpg ...
+   */
+  static async exportBoundScreenshotsZip(
+    lines: SubtitleLine[],
+    onProgress?: (progressText: string) => void
+  ): Promise<string> {
+    const boundLines = lines.filter((l) => !!l.boundFrame?.uri);
+
+    if (boundLines.length === 0) {
+      throw new Error('No screenshots have been bound to any lines yet.');
+    }
+
+    // Sort by line index (0, 1, 2...) to ensure strict sequence
+    boundLines.sort((a, b) => a.index - b.index);
+
+    const zip = new JSZip();
+
+    for (let i = 0; i < boundLines.length; i++) {
+      const line = boundLines[i];
+      const uri = line.boundFrame!.uri;
+
+      if (onProgress) {
+        onProgress(`Compressing screenshot ${i + 1} of ${boundLines.length}...`);
+      }
+
+      let base64 = '';
+      if (uri.startsWith('data:image')) {
+        base64 = uri.replace(/^data:image\/[a-z]+;base64,/, '');
+      } else {
+        base64 = await FileSystem.readAsStringAsync(uri, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+      }
+
+      // Rename strictly in sequence: 1.jpg, 2.jpg, 3.jpg ...
+      const fileName = `${i + 1}.jpg`;
+      zip.file(fileName, base64, { base64: true });
+    }
+
+    // Add manifest text file documenting which image belongs to which line
+    const manifest = boundLines
+      .map((l, i) => `${i + 1}.jpg -> Line ${l.index + 1}: "${l.text}" (${l.boundFrame?.formattedTime})`)
+      .join('\n');
+    zip.file('sequence_info.txt', manifest);
+
+    if (onProgress) {
+      onProgress('Packaging ZIP archive...');
+    }
+
+    const zipBase64 = await zip.generateAsync({ type: 'base64' });
+    const targetFile = `${FileSystem.documentDirectory}clipoda_bound_seq_${Date.now()}.zip`;
+
+    await FileSystem.writeAsStringAsync(targetFile, zipBase64, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+
+    // Share / save using native system dialog
+    if (await Sharing.isAvailableAsync()) {
+      await Sharing.shareAsync(targetFile, {
+        mimeType: 'application/zip',
+        dialogTitle: 'Save Bound Screenshots (Sequence 1, 2, 3...)',
+        UTI: 'public.zip-archive',
+      });
+    }
+
+    return targetFile;
   }
 }
