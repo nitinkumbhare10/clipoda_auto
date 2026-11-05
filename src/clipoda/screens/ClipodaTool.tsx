@@ -3,13 +3,15 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState, useEffect } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   Image,
   Keyboard,
+  Modal,
+  Platform,
   SafeAreaView,
   StyleSheet,
   Text,
@@ -27,6 +29,8 @@ export interface ClipodaToolProps {
   theme: 'dark' | 'light';
   colors: any;
 }
+
+type FilterMode = 'all' | 'unassigned' | 'locked';
 
 export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
   // Video selection state
@@ -54,10 +58,28 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
   const [project, setProject] = useState<ClipodaProject | null>(null);
   const [activeLineIndex, setActiveLineIndex] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [filterMode, setFilterMode] = useState<FilterMode>('all'); // UX-2 / Tier 1
 
-  // Export state
+  // Export state & modal (UX-8 / Tier 2)
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportProgressText, setExportProgressText] = useState<string>('');
+
+  const listRef = useRef<FlatList<SubtitleLine>>(null);
+
+  // Auto-scroll list to active line when activeLineIndex changes (UX-1 / Tier 1)
+  useEffect(() => {
+    if (project && listRef.current && activeLineIndex >= 0) {
+      try {
+        listRef.current.scrollToIndex({
+          index: activeLineIndex,
+          animated: true,
+          viewPosition: 0.35,
+        });
+      } catch {
+        // FlatList may not have measured offset yet, safe fallback
+      }
+    }
+  }, [activeLineIndex, project]);
 
   // 1. Pick Video from Gallery or Files
   const handlePickVideo = async () => {
@@ -178,6 +200,7 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
 
       setProject(newProj);
       setActiveLineIndex(0);
+      setFilterMode('all');
     } catch (err: any) {
       Alert.alert('Notice', err.message || 'Failed to extract video screenshots.');
     } finally {
@@ -235,31 +258,57 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
     }
   };
 
-  // Filter lines by search query
-  const filteredLines = useMemo(() => {
-    if (!project) return [];
-    if (!searchQuery.trim()) return project.lines;
-    const q = searchQuery.toLowerCase().trim();
-    return project.lines.filter(
-      (l) => l.text.toLowerCase().includes(q) || (l.formattedStart && l.formattedStart.includes(q))
-    );
-  }, [project, searchQuery]);
-
+  // Counts
+  const totalLinesCount = project?.lines.length || 0;
   const boundLinesCount = useMemo(() => {
     if (!project) return 0;
     return project.lines.filter((l) => !!l.boundFrame?.uri).length;
   }, [project]);
+  const unassignedCount = totalLinesCount - boundLinesCount;
+  const isAllLocked = totalLinesCount > 0 && boundLinesCount === totalLinesCount;
 
+  // Filter lines by search query AND status tabs (UX-2, UI-14)
+  const filteredLines = useMemo(() => {
+    if (!project) return [];
+
+    let list = project.lines;
+
+    // Filter Mode
+    if (filterMode === 'unassigned') {
+      list = list.filter((l) => !l.boundFrame?.uri);
+    } else if (filterMode === 'locked') {
+      list = list.filter((l) => !!l.boundFrame?.uri);
+    }
+
+    // Search query
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      list = list.filter(
+        (l) => l.text.toLowerCase().includes(q) || (l.formattedStart && l.formattedStart.includes(q))
+      );
+    }
+
+    return list;
+  }, [project, searchQuery, filterMode]);
+
+  // Safe Project Reset Warning (UX-7 / Tier 2)
   const handleResetProject = () => {
-    Alert.alert('New Project', 'Load another video and script?', [
+    const warningMsg =
+      boundLinesCount > 0
+        ? `You have ${boundLinesCount} locked screenshots. Starting a new project will discard them.`
+        : 'Load another video and script?';
+
+    Alert.alert('New Project', warningMsg, [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Load New',
+        text: 'Discard & New',
+        style: 'destructive',
         onPress: () => {
           setProject(null);
           setVideoUri(null);
           setSubtitleContent('');
           setSubtitleFileName('');
+          setFilterMode('all');
         },
       },
     ]);
@@ -268,9 +317,11 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.bg }]}>
       <FlatList
+        ref={listRef}
         data={project ? filteredLines : []}
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag" // UX-11 / Tier 2
         ListHeaderComponent={
           <View>
             {/* Input Selection Card (When no project is loaded) */}
@@ -482,26 +533,50 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
               </View>
             )}
 
-            {/* Interactive Top Canvas & Frame Scrubber (When project IS loaded) */}
+            {/* Interactive Top Workspace Header (UI-2, UI-13) */}
             {project && (
               <View>
-                {/* Header Progress Counter */}
-                <View style={[styles.boundProgressCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                {/* Unified Progress Status Card */}
+                <View
+                  style={[
+                    styles.boundProgressCard,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: isAllLocked ? '#10B98160' : colors.cardBorder,
+                    },
+                  ]}
+                >
                   <View style={styles.boundProgressHeader}>
-                    <Text style={[styles.boundProgressTitle, { color: colors.text }]}>
-                      Locked Screenshots: <Text style={{ color: colors.cyan }}>{boundLinesCount}</Text> of {project.lines.length} lines
-                    </Text>
-                    <Text style={[styles.boundProgressPercent, { color: colors.textMuted }]}>
-                      {Math.round((boundLinesCount / project.lines.length) * 100)}%
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Ionicons
+                        name={isAllLocked ? 'checkmark-circle' : 'images-outline'}
+                        size={17}
+                        color={isAllLocked ? '#10B981' : colors.cyan}
+                      />
+                      <Text style={[styles.boundProgressTitle, { color: colors.text }]}>
+                        Progress: <Text style={{ color: isAllLocked ? '#10B981' : colors.cyan }}>{boundLinesCount}</Text> / {totalLinesCount} Locked
+                      </Text>
+                    </View>
+
+                    {isAllLocked ? (
+                      <View style={styles.allDoneBadge}>
+                        <Text style={styles.allDoneBadgeText}>100% Ready to Export! 🎉</Text>
+                      </View>
+                    ) : (
+                      <Text style={[styles.boundProgressPercent, { color: colors.textMuted }]}>
+                        {Math.round((boundLinesCount / totalLinesCount) * 100)}%
+                      </Text>
+                    )}
                   </View>
-                  <View style={[styles.progressBarTrack, { backgroundColor: colors.inputBg }]}>
+
+                  {/* Enhanced 8px progress track (UI-13) */}
+                  <View style={[styles.progressBarTrackElevated, { backgroundColor: colors.inputBg }]}>
                     <View
                       style={[
                         styles.progressBarFill,
                         {
-                          backgroundColor: boundLinesCount === project.lines.length ? '#10B981' : colors.cyan,
-                          width: `${(boundLinesCount / project.lines.length) * 100}%`,
+                          backgroundColor: isAllLocked ? '#10B981' : colors.cyan,
+                          width: `${(boundLinesCount / totalLinesCount) * 100}%`,
                         },
                       ]}
                     />
@@ -521,12 +596,71 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
                   onResetProject={handleResetProject}
                 />
 
-                {/* Lines List Header & Search */}
-                <View style={styles.listSectionHeader}>
-                  <Text style={[styles.listTitle, { color: colors.text }]}>
-                    Lines to Match ({filteredLines.length}):
-                  </Text>
+                {/* Filter Tabs & Search Header (UI-14, UX-2) */}
+                <View style={styles.listFilterSection}>
+                  <View style={styles.filterTabsRow}>
+                    <TouchableOpacity
+                      style={[
+                        styles.filterTabPill,
+                        filterMode === 'all'
+                          ? { backgroundColor: colors.cyan + '20', borderColor: colors.cyan }
+                          : { backgroundColor: colors.inputBg, borderColor: colors.inputBorder },
+                      ]}
+                      onPress={() => setFilterMode('all')}
+                      activeOpacity={0.7}
+                    >
+                      <Text
+                        style={[
+                          styles.filterTabText,
+                          { color: filterMode === 'all' ? colors.cyan : colors.textMuted },
+                        ]}
+                      >
+                        All ({totalLinesCount})
+                      </Text>
+                    </TouchableOpacity>
 
+                    <TouchableOpacity
+                      style={[
+                        styles.filterTabPill,
+                        filterMode === 'unassigned'
+                          ? { backgroundColor: '#F59E0B20', borderColor: '#F59E0B' }
+                          : { backgroundColor: colors.inputBg, borderColor: colors.inputBorder },
+                      ]}
+                      onPress={() => setFilterMode('unassigned')}
+                      activeOpacity={0.7}
+                    >
+                      <Text
+                        style={[
+                          styles.filterTabText,
+                          { color: filterMode === 'unassigned' ? '#F59E0B' : colors.textMuted },
+                        ]}
+                      >
+                        Unbound ({unassignedCount})
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.filterTabPill,
+                        filterMode === 'locked'
+                          ? { backgroundColor: '#10B98120', borderColor: '#10B981' }
+                          : { backgroundColor: colors.inputBg, borderColor: colors.inputBorder },
+                      ]}
+                      onPress={() => setFilterMode('locked')}
+                      activeOpacity={0.7}
+                    >
+                      <Text
+                        style={[
+                          styles.filterTabText,
+                          { color: filterMode === 'locked' ? '#10B981' : colors.textMuted },
+                        ]}
+                      >
+                        Locked ({boundLinesCount})
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* Responsive Search Input */}
                   <View
                     style={[
                       styles.searchBar,
@@ -539,13 +673,13 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
                     <Ionicons name="search" size={14} color={colors.textMuted} style={{ marginRight: 6 }} />
                     <TextInput
                       style={[styles.searchInput, { color: colors.text }]}
-                      placeholder="Search lines..."
+                      placeholder="Search lines or time..."
                       placeholderTextColor={colors.textMuted}
                       value={searchQuery}
                       onChangeText={setSearchQuery}
                     />
                     {searchQuery ? (
-                      <TouchableOpacity onPress={() => setSearchQuery('')}>
+                      <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
                         <Ionicons name="close-circle" size={16} color={colors.textMuted} />
                       </TouchableOpacity>
                     ) : null}
@@ -564,17 +698,20 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
               style={[
                 styles.lineCard,
                 {
-                  backgroundColor: isSelected ? colors.cyan + '12' : colors.card,
+                  backgroundColor: isSelected ? colors.cyan + '10' : colors.card,
                   borderColor: isSelected ? colors.cyan : colors.cardBorder,
                 },
               ]}
               onPress={() => setActiveLineIndex(item.index)}
               activeOpacity={0.8}
             >
-              {/* Left: Thumbnail of bound screenshot */}
+              {/* Active accent vertical pip (UI-6 / Tier 1) */}
+              {isSelected && <View style={[styles.activeAccentBar, { backgroundColor: colors.cyan }]} />}
+
+              {/* Left: 16:9 Video-Ratio Thumbnail Card (UI-8 / Tier 2) */}
               <View style={styles.lineCardThumbContainer}>
                 {isBound ? (
-                  <Image source={{ uri: item.boundFrame!.uri }} style={styles.lineCardThumb} />
+                  <Image source={{ uri: item.boundFrame!.uri }} style={styles.lineCardThumb} resizeMode="cover" />
                 ) : (
                   <View style={[styles.lineCardThumbPlaceholder, { backgroundColor: colors.inputBg }]}>
                     <Ionicons name="image-outline" size={20} color={colors.textMuted} />
@@ -582,12 +719,12 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
                 )}
                 {isBound && (
                   <View style={styles.lineCardLockBadge}>
-                    <Ionicons name="lock-closed" size={9} color="#FFF" />
+                    <Ionicons name="checkmark" size={10} color="#FFF" />
                   </View>
                 )}
               </View>
 
-              {/* Middle: Line Details & Text */}
+              {/* Middle: Line Details & Clean Typography (UI-7) */}
               <View style={styles.lineCardMiddle}>
                 <View style={styles.lineCardMetaRow}>
                   <View
@@ -608,14 +745,20 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
                     </Text>
                   </View>
 
+                  {/* Micro-Capsule Status Badge (UI-12) */}
                   {isBound ? (
-                    <Text style={styles.lineBoundStatus}>
-                      ✓ Shot #{item.boundFrame!.index + 1} ({item.boundFrame!.formattedTime})
-                    </Text>
+                    <View style={styles.boundStatusPill}>
+                      <Ionicons name="lock-closed" size={10} color="#10B981" />
+                      <Text style={styles.lineBoundStatus}>
+                        Shot #{item.boundFrame!.index + 1}
+                      </Text>
+                    </View>
                   ) : (
-                    <Text style={[styles.lineUnboundStatus, { color: colors.textMuted }]}>
-                      Not locked yet
-                    </Text>
+                    <View style={styles.unboundStatusPill}>
+                      <Text style={[styles.lineUnboundStatus, { color: '#F59E0B' }]}>
+                        Unassigned
+                      </Text>
+                    </View>
                   )}
                 </View>
 
@@ -624,11 +767,26 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
                 </Text>
               </View>
 
-              {/* Right: Selection arrow */}
+              {/* 1-Tap Unbind / Clear button on Line Card (UX-12 / Tier 2) */}
+              {isBound && (
+                <TouchableOpacity
+                  style={styles.cardUnbindBtn}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    handleBindFrameToLine(item.index, null);
+                  }}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityLabel="Unbind screenshot from this line"
+                >
+                  <Ionicons name="close-circle-outline" size={18} color={colors.textMuted} />
+                </TouchableOpacity>
+              )}
+
+              {/* Right: Active indicator arrow */}
               <Ionicons
                 name={isSelected ? 'radio-button-on' : 'chevron-forward'}
                 size={18}
-                color={isSelected ? colors.cyan : colors.textMuted}
+                color={isSelected ? colors.cyan : colors.textMuted + '80'}
               />
             </TouchableOpacity>
           );
@@ -636,23 +794,33 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
         ListEmptyComponent={
           project && filteredLines.length === 0 ? (
             <View style={styles.emptyContainer}>
+              <Ionicons name="filter-outline" size={32} color={colors.textMuted} />
               <Text style={[styles.emptyText, { color: colors.textMuted }]}>
-                No lines match your search query.
+                No lines match the selected filter.
               </Text>
             </View>
           ) : null
         }
-        contentContainerStyle={{ paddingBottom: 100 }}
+        contentContainerStyle={{ paddingBottom: 110 }}
       />
 
-      {/* 6. BOTTOM STICKY BAR: Save Bound Screenshots Sequential ZIP */}
+      {/* 6. BOTTOM STICKY BAR: Glassmorphic Safe Export Bar (UI-4, UX-13) */}
       {project && (
-        <View style={[styles.bottomSaveBar, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <View
+          style={[
+            styles.bottomSaveBar,
+            {
+              backgroundColor: colors.card,
+              borderTopColor: colors.cardBorder,
+              paddingBottom: Platform.OS === 'ios' ? 26 : 14,
+            },
+          ]}
+        >
           <TouchableOpacity
             style={[
               styles.saveZipButton,
               {
-                backgroundColor: boundLinesCount > 0 ? colors.cyan : colors.inputBg,
+                backgroundColor: boundLinesCount > 0 ? (isAllLocked ? '#10B981' : colors.cyan) : colors.inputBg,
                 opacity: boundLinesCount > 0 && !isExporting ? 1 : 0.45,
               },
             ]}
@@ -664,20 +832,36 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <ActivityIndicator size="small" color="#000" />
                 <Text style={[styles.saveZipButtonText, { color: '#000' }]}>
-                  {exportProgressText || 'Saving ZIP...'}
+                  {exportProgressText || 'Compressing ZIP...'}
                 </Text>
               </View>
             ) : (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Ionicons name="archive" size={20} color="#000" />
-                <Text style={[styles.saveZipButtonText, { color: '#000' }]}>
-                  Save Bound Screenshots ({boundLinesCount} Files in Sequence: 1, 2, 3...)
+                <Ionicons name="archive" size={20} color={boundLinesCount > 0 && isAllLocked ? '#FFF' : '#000'} />
+                <Text
+                  style={[
+                    styles.saveZipButtonText,
+                    { color: boundLinesCount > 0 && isAllLocked ? '#FFF' : '#000' },
+                  ]}
+                >
+                  Save Locked Screenshots ({boundLinesCount}/{totalLinesCount})
                 </Text>
               </View>
             )}
           </TouchableOpacity>
         </View>
       )}
+
+      {/* Export Loading Modal Overlay (UX-8 / Tier 2) */}
+      <Modal visible={isExporting} transparent animationType="fade">
+        <View style={styles.exportModalOverlay}>
+          <View style={[styles.exportModalCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+            <ActivityIndicator size="large" color={colors.cyan} style={{ marginBottom: 14 }} />
+            <Text style={[styles.exportModalTitle, { color: colors.text }]}>Packaging Screenshots</Text>
+            <Text style={[styles.exportModalSub, { color: colors.textMuted }]}>{exportProgressText}</Text>
+          </View>
+        </View>
+      </Modal>
 
       {/* Paste Subtitles Modal */}
       <PasteSubtitlesModal
@@ -801,9 +985,15 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     marginTop: 4,
   },
+  progressBarTrackElevated: {
+    height: 8,
+    borderRadius: 4,
+    overflow: 'hidden',
+    marginTop: 6,
+  },
   progressBarFill: {
     height: '100%',
-    borderRadius: 3,
+    borderRadius: 4,
   },
   startBtn: {
     alignItems: 'center',
@@ -818,17 +1008,16 @@ const styles = StyleSheet.create({
   },
   boundProgressCard: {
     marginHorizontal: 16,
-    marginTop: 10,
+    marginTop: 8,
     marginBottom: 4,
     padding: 12,
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 1,
   },
   boundProgressHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
   },
   boundProgressTitle: {
     fontSize: 13,
@@ -836,34 +1025,51 @@ const styles = StyleSheet.create({
   },
   boundProgressPercent: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
   },
-  listSectionHeader: {
+  allDoneBadge: {
+    backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  allDoneBadgeText: {
+    color: '#10B981',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  listFilterSection: {
     paddingHorizontal: 16,
-    paddingTop: 14,
+    paddingTop: 10,
     paddingBottom: 8,
+    gap: 8,
+  },
+  filterTabsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
+    gap: 6,
   },
-  listTitle: {
-    fontSize: 14,
+  filterTabPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  filterTabText: {
+    fontSize: 12,
     fontWeight: '700',
   },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: 10,
     borderWidth: 1,
-    flex: 1,
-    maxWidth: 200,
   },
   searchInput: {
     flex: 1,
-    fontSize: 12,
+    fontSize: 13,
     padding: 0,
   },
   lineCard: {
@@ -874,12 +1080,21 @@ const styles = StyleSheet.create({
     padding: 10,
     borderRadius: 14,
     borderWidth: 1,
-    gap: 12,
+    gap: 10,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  activeAccentBar: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 4,
   },
   lineCardThumbContainer: {
-    width: 52,
-    height: 52,
-    borderRadius: 8,
+    width: 68,
+    height: 40,
+    borderRadius: 6,
     overflow: 'hidden',
     position: 'relative',
   },
@@ -892,6 +1107,11 @@ const styles = StyleSheet.create({
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  thumbEmptyText: {
+    fontSize: 8,
+    fontWeight: '600',
+    marginTop: 1,
   },
   lineCardLockBadge: {
     position: 'absolute',
@@ -910,8 +1130,9 @@ const styles = StyleSheet.create({
   lineCardMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
     marginBottom: 4,
+    flexWrap: 'wrap',
   },
   lineNumBadge: {
     paddingHorizontal: 6,
@@ -922,21 +1143,42 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
+  boundStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
   lineBoundStatus: {
-    fontSize: 11,
+    fontSize: 10,
     color: '#10B981',
-    fontWeight: '600',
+    fontWeight: '700',
+  },
+  unboundStatusPill: {
+    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
   },
   lineUnboundStatus: {
-    fontSize: 11,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  cardUnbindBtn: {
+    padding: 4,
   },
   lineText: {
     fontSize: 13,
     lineHeight: 18,
+    fontWeight: '500',
   },
   emptyContainer: {
     alignItems: 'center',
     paddingVertical: 32,
+    gap: 8,
   },
   emptyText: {
     fontSize: 13,
@@ -947,19 +1189,47 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 24,
+    paddingTop: 10,
     borderTopWidth: 1,
+    elevation: 8,
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
   },
   saveZipButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 14,
+    paddingVertical: 13,
     borderRadius: 14,
   },
   saveZipButtonText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '800',
+    letterSpacing: 0.1,
+  },
+  exportModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  exportModalCard: {
+    width: '100%',
+    maxWidth: 320,
+    padding: 24,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  exportModalTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  exportModalSub: {
+    fontSize: 13,
+    textAlign: 'center',
   },
 });

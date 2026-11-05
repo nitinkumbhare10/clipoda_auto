@@ -392,25 +392,8 @@ export class VideoFrameExtractor {
       throw err;
     }
 
-    // 3. Create Subtitle Lines (initially with smart suggested bound frame based on timestamp)
+    // 3. Create Subtitle Lines (unbound initially, user manually selects and locks)
     const lines: SubtitleLine[] = rawLines.map((raw, idx) => {
-      // Find the closest frame to the line's start time as an initial suggestion
-      let suggestedFrame: ClipodaFrame | null = null;
-      if (allFrames.length > 0) {
-        const targetTime = raw.startMs;
-        let closest = allFrames[0];
-        let minDiff = Math.abs(closest.timeMs - targetTime);
-
-        for (let f = 1; f < allFrames.length; f++) {
-          const diff = Math.abs(allFrames[f].timeMs - targetTime);
-          if (diff < minDiff) {
-            minDiff = diff;
-            closest = allFrames[f];
-          }
-        }
-        suggestedFrame = closest;
-      }
-
       return {
         id: `line_${idx}`,
         index: idx,
@@ -419,7 +402,7 @@ export class VideoFrameExtractor {
         endTimeMs: raw.endMs,
         formattedStart: SubtitleParser.formatMs(raw.startMs),
         formattedEnd: SubtitleParser.formatMs(raw.endMs),
-        boundFrame: suggestedFrame, // Smart initial binding which user can easily change or lock
+        boundFrame: null, // User manually selects and locks screenshots
       };
     });
 

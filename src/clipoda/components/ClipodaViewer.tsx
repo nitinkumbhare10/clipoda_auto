@@ -5,6 +5,7 @@ import {
   FlatList,
   Image,
   Modal,
+  PanResponder,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -39,11 +40,11 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
   const [previewFrameIndex, setPreviewFrameIndex] = useState<number>(0);
   const [fullscreenImage, setFullscreenImage] = useState<string | null>(null);
   const [aspectRatio, setAspectRatio] = useState<number>(16 / 9);
+  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
 
   const filmstripRef = useRef<FlatList<ClipodaFrame>>(null);
-  const lastTapRef = useRef<number>(0);
 
-  // When active line changes, sync the preview canvas to the line's bound frame (if any)
+  // When active line changes, sync preview canvas to line's bound frame or line's spoken timestamp
   useEffect(() => {
     if (currentLine?.boundFrame) {
       const idx = allFrames.findIndex((f) => f.id === currentLine.boundFrame?.id);
@@ -51,6 +52,20 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
         setPreviewFrameIndex(idx);
         scrollToThumbnail(idx);
       }
+    } else if (currentLine?.startTimeMs !== undefined && allFrames.length > 0) {
+      // Conveniently preview closest frame to line without locking it
+      const targetTime = currentLine.startTimeMs;
+      let closestIdx = 0;
+      let minDiff = Math.abs(allFrames[0].timeMs - targetTime);
+      for (let i = 1; i < allFrames.length; i++) {
+        const diff = Math.abs(allFrames[i].timeMs - targetTime);
+        if (diff < minDiff) {
+          minDiff = diff;
+          closestIdx = i;
+        }
+      }
+      setPreviewFrameIndex(closestIdx);
+      scrollToThumbnail(closestIdx);
     }
   }, [activeLineIndex]);
 
@@ -84,27 +99,79 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
   };
 
   const handleSelectFrame = (index: number) => {
-    setPreviewFrameIndex(index);
-    scrollToThumbnail(index);
+    const safeIdx = Math.max(0, Math.min(allFrames.length - 1, index));
+    setPreviewFrameIndex(safeIdx);
+    scrollToThumbnail(safeIdx);
   };
 
-  const handlePrevFrame = () => {
-    if (previewFrameIndex > 0) {
-      handleSelectFrame(previewFrameIndex - 1);
+  // Jump single or multi-frames
+  const handlePrevFrame = () => handleSelectFrame(previewFrameIndex - 1);
+  const handleNextFrame = () => handleSelectFrame(previewFrameIndex + 1);
+  const handleJumpPrev5 = () => handleSelectFrame(previewFrameIndex - 5);
+  const handleJumpNext5 = () => handleSelectFrame(previewFrameIndex + 5);
+
+  // References for gesture handling to avoid stale closures
+  const previewFrameIndexRef = useRef(previewFrameIndex);
+  previewFrameIndexRef.current = previewFrameIndex;
+  const allFramesCountRef = useRef(allFrames.length);
+  allFramesCountRef.current = allFrames.length;
+  const handleSelectFrameRef = useRef(handleSelectFrame);
+  handleSelectFrameRef.current = handleSelectFrame;
+
+  // Slide / swipe gesture handler to change screenshots by dragging on the image
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_, gestureState) => {
+        // Only capture horizontal swipes (dx > 12px and clearly horizontal)
+        return (
+          Math.abs(gestureState.dx) > 12 &&
+          Math.abs(gestureState.dx) > Math.abs(gestureState.dy) * 1.3
+        );
+      },
+      onPanResponderRelease: (_, gestureState) => {
+        if (gestureState.dx < -25) {
+          // Slide left -> next screenshot
+          const nextIdx = Math.min(allFramesCountRef.current - 1, previewFrameIndexRef.current + 1);
+          handleSelectFrameRef.current(nextIdx);
+        } else if (gestureState.dx > 25) {
+          // Slide right -> prev screenshot
+          const prevIdx = Math.max(0, previewFrameIndexRef.current - 1);
+          handleSelectFrameRef.current(prevIdx);
+        }
+      },
+    })
+  ).current;
+
+  // Jump canvas to this line's original timestamp (UX-6 / Tier 1)
+  const handleJumpToLineTimestamp = () => {
+    if (currentLine?.startTimeMs !== undefined && allFrames.length > 0) {
+      const targetMs = currentLine.startTimeMs;
+      let closestIdx = 0;
+      let minDiff = Math.abs(allFrames[0].timeMs - targetMs);
+      for (let i = 1; i < allFrames.length; i++) {
+        const diff = Math.abs(allFrames[i].timeMs - targetMs);
+        if (diff < minDiff) {
+          minDiff = diff;
+          closestIdx = i;
+        }
+      }
+      handleSelectFrame(closestIdx);
+      showFeedback(`Jumped to spoken time (${currentLine.formattedStart || '00:00'})`);
     }
   };
 
-  const handleNextFrame = () => {
-    if (previewFrameIndex < allFrames.length - 1) {
-      handleSelectFrame(previewFrameIndex + 1);
-    }
+  const showFeedback = (msg: string) => {
+    setActionFeedback(msg);
+    setTimeout(() => {
+      setActionFeedback(null);
+    }, 1800);
   };
 
   const currentPreviewFrame = allFrames[previewFrameIndex] || allFrames[0];
   const isCurrentFrameBoundToActiveLine =
     currentLine?.boundFrame && currentLine.boundFrame.id === currentPreviewFrame?.id;
 
-  // Check if current preview frame is bound to another line
   const boundToOtherLine = lines.find(
     (l) => l.index !== activeLineIndex && l.boundFrame?.id === currentPreviewFrame?.id
   );
@@ -115,15 +182,36 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
     if (isCurrentFrameBoundToActiveLine) {
       // Unbind
       onBindFrameToLine(activeLineIndex, null);
+      showFeedback(`Unlocked Line ${activeLineIndex + 1}`);
     } else {
       // Bind this frame to the active line!
       onBindFrameToLine(activeLineIndex, currentPreviewFrame);
+      showFeedback(`✓ Locked Shot #${previewFrameIndex + 1} to Line ${activeLineIndex + 1}!`);
 
-      // Auto-advance to the next line to enable quick "next next karke bind karte jao" workflow!
-      if (activeLineIndex < lines.length - 1) {
+      // Smart auto-advance to next UNASSIGNED line (UX-3 / Tier 1)
+      let nextUnassignedIndex = -1;
+      for (let i = activeLineIndex + 1; i < lines.length; i++) {
+        if (!lines[i].boundFrame) {
+          nextUnassignedIndex = i;
+          break;
+        }
+      }
+      if (nextUnassignedIndex === -1) {
+        // Check earlier lines if any were skipped
+        for (let i = 0; i < activeLineIndex; i++) {
+          if (!lines[i].boundFrame) {
+            nextUnassignedIndex = i;
+            break;
+          }
+        }
+      }
+
+      // If next unassigned line exists, jump to it; otherwise advance by 1
+      const targetNext = nextUnassignedIndex !== -1 ? nextUnassignedIndex : activeLineIndex + 1;
+      if (targetNext < lines.length) {
         setTimeout(() => {
-          onSelectLine(activeLineIndex + 1);
-        }, 150);
+          onSelectLine(targetNext);
+        }, 220);
       }
     }
   };
@@ -132,32 +220,21 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
   const isLastLine = activeLineIndex === lines.length - 1;
 
   const handlePrevLine = () => {
-    if (!isFirstLine) {
-      onSelectLine(activeLineIndex - 1);
-    }
+    if (!isFirstLine) onSelectLine(activeLineIndex - 1);
   };
 
   const handleNextLine = () => {
-    if (!isLastLine) {
-      onSelectLine(activeLineIndex + 1);
-    }
+    if (!isLastLine) onSelectLine(activeLineIndex + 1);
   };
 
-  const handleImageDoubleTap = (uri: string) => {
-    const now = Date.now();
-    if (now - lastTapRef.current < 300) {
-      setFullscreenImage(uri);
-    }
-    lastTapRef.current = now;
-  };
-
+  // Dimensions
   const screenWidth = Dimensions.get('window').width;
-  const maxAvailableWidth = Math.min(screenWidth - 32, 440);
+  const maxAvailableWidth = Math.min(screenWidth - 32, 460);
   let canvasWidth = maxAvailableWidth;
   let canvasHeight = Math.round(canvasWidth / aspectRatio);
 
-  if (canvasHeight > 300) {
-    canvasHeight = 300;
+  if (canvasHeight > 280) {
+    canvasHeight = 280;
     canvasWidth = Math.round(canvasHeight * aspectRatio);
   }
 
@@ -167,7 +244,7 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
 
   return (
     <View style={styles.container}>
-      {/* 1. Active Line Header Banner */}
+      {/* 1. Active Line Header Banner & Timestamp Jump Button */}
       <View
         style={[
           styles.dialogueBox,
@@ -179,43 +256,65 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
       >
         <View style={styles.dialogueHeader}>
           <View style={styles.headerLeft}>
-            <View style={[styles.lineBadge, { backgroundColor: colors.cyan + '20' }]}>
+            <View style={[styles.lineBadge, { backgroundColor: colors.cyan + '20', borderColor: colors.cyan + '40' }]}>
               <Text style={[styles.lineBadgeText, { color: colors.cyan }]}>
-                Line {activeLineIndex + 1} of {lines.length}
+                Line {activeLineIndex + 1}/{lines.length}
               </Text>
             </View>
 
             {currentLine.boundFrame ? (
-              <View style={[styles.boundTag, { backgroundColor: '#10B98120' }]}>
-                <Ionicons name="lock-closed" size={11} color="#10B981" />
-                <Text style={styles.boundTagText}>Locked (Shot #{currentLine.boundFrame.index + 1})</Text>
+              <View style={[styles.boundTag, styles.boundTagLocked]}>
+                <Ionicons name="checkmark-circle" size={13} color="#10B981" />
+                <Text style={styles.boundTagTextLocked}>
+                  Shot #{currentLine.boundFrame.index + 1}
+                </Text>
               </View>
             ) : (
-              <View style={[styles.boundTag, { backgroundColor: colors.inputBg }]}>
-                <Ionicons name="lock-open-outline" size={11} color={colors.textMuted} />
-                <Text style={[styles.boundTagText, { color: colors.textMuted }]}>Unassigned</Text>
+              <View style={[styles.boundTag, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}>
+                <Ionicons name="ellipse-outline" size={11} color={colors.textMuted} />
+                <Text style={[styles.boundTagTextUnassigned, { color: colors.textMuted }]}>Unassigned</Text>
               </View>
             )}
           </View>
 
-          {onResetProject && (
-            <TouchableOpacity
-              onPress={onResetProject}
-              style={[styles.smallNewBtn, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="refresh-outline" size={12} color={colors.cyan} style={{ marginRight: 3 }} />
-              <Text style={[styles.smallNewBtnText, { color: colors.cyan }]}>New</Text>
-            </TouchableOpacity>
-          )}
+          <View style={styles.headerRightActions}>
+            {/* Quick jump to spoken timestamp button (UX-6) */}
+            {currentLine.startTimeMs !== undefined && (
+              <TouchableOpacity
+                onPress={handleJumpToLineTimestamp}
+                style={[styles.timeJumpBtn, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}
+                activeOpacity={0.7}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityLabel="Jump to line spoken timestamp"
+              >
+                <Ionicons name="time-outline" size={12} color={colors.cyan} style={{ marginRight: 3 }} />
+                <Text style={[styles.timeJumpBtnText, { color: colors.cyan }]}>
+                  {currentLine.formattedStart || '00:00'}
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            {onResetProject && (
+              <TouchableOpacity
+                onPress={onResetProject}
+                style={[styles.smallNewBtn, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}
+                activeOpacity={0.7}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Ionicons name="refresh-outline" size={12} color={colors.textMuted} style={{ marginRight: 3 }} />
+                <Text style={[styles.smallNewBtnText, { color: colors.textMuted }]}>New</Text>
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
 
-        <Text style={[styles.dialogueText, { color: colors.text }]} numberOfLines={2}>
+        {/* Clean, readable subtitle dialogue text (UI-7) */}
+        <Text style={[styles.dialogueText, { color: colors.text }]} numberOfLines={3}>
           "{currentLine.text}"
         </Text>
       </View>
 
-      {/* 2. Top Canvas Preview (Shows Currently Selected Video Screenshot) */}
+      {/* 2. Top Canvas Preview (Slide/swipe gesture enabled, contain scaling) */}
       <View
         style={[
           styles.canvasCard,
@@ -225,48 +324,58 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
           },
         ]}
       >
-        <View style={[styles.imageWrapper, { width: canvasWidth, height: canvasHeight }]}>
+        <View
+          style={[styles.imageWrapper, { width: canvasWidth, height: canvasHeight }]}
+          {...panResponder.panHandlers}
+        >
           {currentPreviewFrame?.uri ? (
-            <TouchableOpacity
-              activeOpacity={0.95}
-              onPress={() => handleImageDoubleTap(currentPreviewFrame.uri)}
-              style={StyleSheet.absoluteFill}
-            >
+            <View style={StyleSheet.absoluteFill}>
+              {/* resizeMode="contain" ensures letterbox without cropping edges (UI-1) */}
               <Image
                 source={{ uri: currentPreviewFrame.uri }}
                 style={styles.frameImage}
-                resizeMode="cover"
+                resizeMode="contain"
               />
 
-              {/* Shot Index & Time Overlay */}
+              {/* Shot Index & Time Overlay with Frosted Pill (UI-10) */}
               <View style={styles.overlayPillLeft}>
+                <Ionicons name="film-outline" size={11} color="#FFF" style={{ marginRight: 4 }} />
                 <Text style={styles.overlayText}>
-                  Shot {previewFrameIndex + 1} / {allFrames.length} • {currentPreviewFrame.formattedTime}
+                  {previewFrameIndex + 1}/{allFrames.length} • {currentPreviewFrame.formattedTime}
                 </Text>
               </View>
 
               {/* Bound Status Overlay on Canvas */}
               {isCurrentFrameBoundToActiveLine && (
-                <View style={[styles.overlayPillRight, { backgroundColor: '#10B981DD' }]}>
+                <View style={[styles.overlayPillRight, styles.overlayPillBound]}>
                   <Ionicons name="checkmark-circle" size={12} color="#FFF" style={{ marginRight: 4 }} />
-                  <Text style={styles.overlayTextBold}>Bound to Line {activeLineIndex + 1}</Text>
+                  <Text style={styles.overlayTextBold}>Locked</Text>
                 </View>
               )}
 
               {boundToOtherLine && !isCurrentFrameBoundToActiveLine && (
-                <View style={[styles.overlayPillRight, { backgroundColor: 'rgba(0,0,0,0.7)' }]}>
-                  <Text style={styles.overlayText}>Also on Line {boundToOtherLine.index + 1}</Text>
+                <View style={[styles.overlayPillRight, styles.overlayPillOther]}>
+                  <Ionicons name="lock-closed" size={11} color="#CBD5E1" style={{ marginRight: 4 }} />
+                  <Text style={styles.overlayText}>Line {boundToOtherLine.index + 1}</Text>
                 </View>
               )}
 
-              {/* Canvas Arrow Navigation */}
+              {/* Instant action feedback pill (UX-5) */}
+              {actionFeedback && (
+                <View style={styles.feedbackToast}>
+                  <Text style={styles.feedbackToastText}>{actionFeedback}</Text>
+                </View>
+              )}
+
+              {/* Large Ergonomic Canvas Arrow Navigation (UI-11, UX-10) */}
               {previewFrameIndex > 0 && (
                 <TouchableOpacity
                   style={[styles.canvasArrow, styles.canvasArrowLeft]}
                   onPress={handlePrevFrame}
                   activeOpacity={0.7}
+                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                 >
-                  <Ionicons name="chevron-back" size={20} color="#FFF" />
+                  <Ionicons name="chevron-back" size={22} color="#FFF" />
                 </TouchableOpacity>
               )}
 
@@ -275,8 +384,9 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
                   style={[styles.canvasArrow, styles.canvasArrowRight]}
                   onPress={handleNextFrame}
                   activeOpacity={0.7}
+                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                 >
-                  <Ionicons name="chevron-forward" size={20} color="#FFF" />
+                  <Ionicons name="chevron-forward" size={22} color="#FFF" />
                 </TouchableOpacity>
               )}
 
@@ -285,25 +395,46 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
                 style={styles.fullscreenBtn}
                 onPress={() => setFullscreenImage(currentPreviewFrame.uri)}
                 activeOpacity={0.8}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               >
-                <Ionicons name="expand" size={14} color="#FFF" />
+                <Ionicons name="expand" size={15} color="#FFF" />
               </TouchableOpacity>
-            </TouchableOpacity>
+            </View>
           ) : (
             <View style={styles.placeholderContainer}>
               <Ionicons name="image-outline" size={36} color={colors.textMuted} />
               <Text style={[styles.placeholderText, { color: colors.textMuted }]}>
-                Loading screenshot...
+                Loading...
               </Text>
             </View>
           )}
         </View>
 
-        {/* 3. Horizontal Filmstrip of ALL Video Screenshots */}
+        {/* Quick Multi-Frame Jump Controls */}
+        <View style={styles.quickJumpRow}>
+          <TouchableOpacity
+            style={[styles.quickJumpBtn, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}
+            onPress={handleJumpPrev5}
+            disabled={previewFrameIndex <= 0}
+            activeOpacity={0.7}
+          >
+            <Ionicons name="play-back" size={12} color={previewFrameIndex <= 0 ? colors.textMuted + '50' : colors.cyan} />
+            <Text style={[styles.quickJumpText, { color: previewFrameIndex <= 0 ? colors.textMuted + '50' : colors.text }]}>-5</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.quickJumpBtn, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}
+            onPress={handleJumpNext5}
+            disabled={previewFrameIndex >= allFrames.length - 1}
+            activeOpacity={0.7}
+          >
+            <Text style={[styles.quickJumpText, { color: previewFrameIndex >= allFrames.length - 1 ? colors.textMuted + '50' : colors.text }]}>+5</Text>
+            <Ionicons name="play-forward" size={12} color={previewFrameIndex >= allFrames.length - 1 ? colors.textMuted + '50' : colors.cyan} />
+          </TouchableOpacity>
+        </View>
+
+        {/* 3. Horizontal Filmstrip of ALL Video Screenshots with Centering (UI-5, UX-9) */}
         <View style={styles.filmstripContainer}>
-          <Text style={[styles.filmstripLabel, { color: colors.textMuted }]}>
-            All Extracted Video Frames ({allFrames.length}):
-          </Text>
           <FlatList
             ref={filmstripRef}
             data={allFrames}
@@ -313,10 +444,11 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
             initialNumToRender={10}
             maxToRenderPerBatch={15}
             getItemLayout={(_, index) => ({
-              length: 64,
-              offset: 64 * index,
+              length: 68,
+              offset: 68 * index,
               index,
             })}
+            contentContainerStyle={{ paddingHorizontal: 4 }}
             renderItem={({ item, index }) => {
               const isSelected = index === previewFrameIndex;
               const isBoundToCurrent = currentLine?.boundFrame?.id === item.id;
@@ -332,18 +464,22 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
                         : isBoundToCurrent
                         ? '#10B981'
                         : isBoundToAny
-                        ? colors.cyan + '60'
+                        ? 'rgba(0, 223, 216, 0.45)'
                         : colors.cardBorder,
                       backgroundColor: colors.inputBg,
+                      transform: [{ scale: isSelected ? 1.05 : 1 }],
                     },
                   ]}
                   onPress={() => handleSelectFrame(index)}
                   activeOpacity={0.8}
+                  hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
                 >
-                  <Image source={{ uri: item.uri }} style={styles.thumbnailImage} />
+                  <Image source={{ uri: item.uri }} style={styles.thumbnailImage} resizeMode="cover" />
+
+                  {/* Bound badges */}
                   {isBoundToCurrent && (
                     <View style={styles.thumbCheckCircle}>
-                      <Ionicons name="checkmark" size={10} color="#FFF" />
+                      <Ionicons name="checkmark" size={11} color="#FFF" />
                     </View>
                   )}
                   {isBoundToAny && !isBoundToCurrent && (
@@ -351,28 +487,30 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
                       <Ionicons name="lock-closed" size={8} color="#000" />
                     </View>
                   )}
-                  <Text style={styles.thumbnailTimeText}>{item.formattedTime}</Text>
+                  <View style={styles.thumbTimeBadge}>
+                    <Text style={styles.thumbTimeText}>{item.formattedTime}</Text>
+                  </View>
                 </TouchableOpacity>
               );
             }}
           />
         </View>
 
-        {/* 4. Action Bar: BIND / LOCK TO ACTIVE LINE */}
+        {/* 4. Action Bar: High-Contrast BIND / LOCK TO ACTIVE LINE */}
         <View style={styles.bindActionBar}>
           <TouchableOpacity
             style={[
               styles.bindButton,
               isCurrentFrameBoundToActiveLine
-                ? { backgroundColor: '#10B981', borderColor: '#10B981' }
-                : { backgroundColor: colors.cyan, borderColor: colors.cyan },
+                ? styles.bindButtonLocked
+                : [styles.bindButtonPrimary, { backgroundColor: colors.cyan, borderColor: colors.cyan }],
             ]}
             onPress={handleToggleBind}
             activeOpacity={0.85}
           >
             <Ionicons
               name={isCurrentFrameBoundToActiveLine ? 'checkmark-circle' : 'lock-closed'}
-              size={18}
+              size={19}
               color={isCurrentFrameBoundToActiveLine ? '#FFF' : '#000'}
               style={{ marginRight: 8 }}
             />
@@ -383,13 +521,13 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
               ]}
             >
               {isCurrentFrameBoundToActiveLine
-                ? `✓ Locked to Line ${activeLineIndex + 1} (Tap to Unbind)`
-                : `Lock Shot #${previewFrameIndex + 1} with Line ${activeLineIndex + 1} ➔`}
+                ? '✓ Locked (Tap to Unlock)'
+                : 'Lock Screenshot'}
             </Text>
           </TouchableOpacity>
         </View>
 
-        {/* 5. Line Switch Navigation Bar (Previous Line / Next Line) */}
+        {/* 5. Line Switch Navigation Bar (Prev Line / Next Line) */}
         <View style={styles.lineNavRow}>
           <TouchableOpacity
             style={[
@@ -404,8 +542,8 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
             onPress={handlePrevLine}
             activeOpacity={0.7}
           >
-            <Ionicons name="arrow-back" size={15} color={colors.text} style={{ marginRight: 6 }} />
-            <Text style={[styles.lineNavBtnText, { color: colors.text }]}>Previous Line</Text>
+            <Ionicons name="arrow-back" size={14} color={colors.text} style={{ marginRight: 6 }} />
+            <Text style={[styles.lineNavBtnText, { color: colors.text }]}>Prev Line</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -422,20 +560,26 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
             activeOpacity={0.7}
           >
             <Text style={[styles.lineNavBtnText, { color: colors.text }]}>Next Line</Text>
-            <Ionicons name="arrow-forward" size={15} color={colors.text} style={{ marginLeft: 6 }} />
+            <Ionicons name="arrow-forward" size={14} color={colors.text} style={{ marginLeft: 6 }} />
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* Fullscreen Double-Tap Image Modal */}
-      <Modal visible={!!fullscreenImage} transparent animationType="fade">
+      {/* Fullscreen Modal (UI-15) */}
+      <Modal visible={!!fullscreenImage} transparent animationType="fade" onRequestClose={() => setFullscreenImage(null)}>
         <View style={styles.fullscreenModal}>
-          <TouchableOpacity
-            style={styles.fullscreenCloseBtn}
-            onPress={() => setFullscreenImage(null)}
-          >
-            <Ionicons name="close-circle" size={36} color="#FFF" />
-          </TouchableOpacity>
+          <View style={styles.fullscreenTopBar}>
+            <Text style={styles.fullscreenTitle}>
+              Shot {previewFrameIndex + 1} • {currentPreviewFrame?.formattedTime}
+            </Text>
+            <TouchableOpacity
+              style={styles.fullscreenCloseBtn}
+              onPress={() => setFullscreenImage(null)}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
+              <Ionicons name="close" size={26} color="#FFF" />
+            </TouchableOpacity>
+          </View>
 
           {fullscreenImage && (
             <Image
@@ -444,6 +588,12 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
               resizeMode="contain"
             />
           )}
+
+          <View style={styles.fullscreenBottomBar}>
+            <Text style={styles.fullscreenSubText} numberOfLines={2}>
+              Line {activeLineIndex + 1}: "{currentLine.text}"
+            </Text>
+          </View>
         </View>
       </Modal>
     </View>
@@ -466,17 +616,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 6,
+    marginBottom: 8,
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexWrap: 'wrap',
+    flex: 1,
+  },
+  headerRightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   lineBadge: {
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
+    borderWidth: 1,
   },
   lineBadgeText: {
     fontSize: 12,
@@ -489,16 +647,37 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
+    borderWidth: 1,
   },
-  boundTagText: {
+  boundTagLocked: {
+    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    borderColor: 'rgba(16, 185, 129, 0.3)',
+  },
+  boundTagTextLocked: {
     fontSize: 11,
     fontWeight: '600',
     color: '#10B981',
   },
+  boundTagTextUnassigned: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  timeJumpBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  timeJumpBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
   smallNewBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 9,
+    paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
     borderWidth: 1,
@@ -508,10 +687,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   dialogueText: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '500',
-    lineHeight: 20,
-    fontStyle: 'italic',
+    lineHeight: 22,
   },
   canvasCard: {
     borderWidth: 1,
@@ -523,7 +701,7 @@ const styles = StyleSheet.create({
   imageWrapper: {
     borderRadius: 12,
     overflow: 'hidden',
-    backgroundColor: '#000',
+    backgroundColor: '#050505',
     position: 'relative',
     alignItems: 'center',
     justifyContent: 'center',
@@ -536,10 +714,14 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 8,
     left: 8,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   overlayPillRight: {
     position: 'absolute',
@@ -550,6 +732,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
+    borderWidth: 1,
+  },
+  overlayPillBound: {
+    backgroundColor: 'rgba(16, 185, 129, 0.92)',
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+  },
+  overlayPillOther: {
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    borderColor: 'rgba(255, 255, 255, 0.15)',
   },
   overlayText: {
     color: '#FFF',
@@ -561,13 +752,33 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
+  feedbackToast: {
+    position: 'absolute',
+    bottom: 12,
+    alignSelf: 'center',
+    backgroundColor: 'rgba(16, 185, 129, 0.95)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 5,
+    elevation: 4,
+  },
+  feedbackToastText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
   canvasArrow: {
     position: 'absolute',
-    top: '40%',
+    top: '38%',
     backgroundColor: 'rgba(0, 0, 0, 0.65)',
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -582,9 +793,11 @@ const styles = StyleSheet.create({
     bottom: 8,
     right: 8,
     backgroundColor: 'rgba(0, 0, 0, 0.7)',
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -596,20 +809,40 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginTop: 6,
   },
-  filmstripContainer: {
+  quickJumpRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     width: '100%',
-    marginTop: 12,
+    marginTop: 10,
+    marginBottom: 6,
   },
-  filmstripLabel: {
+  quickJumpBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    gap: 4,
+  },
+  quickJumpText: {
     fontSize: 11,
     fontWeight: '600',
-    marginBottom: 6,
+  },
+  quickJumpCenterText: {
+    fontSize: 11,
+    fontWeight: '600',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
+  filmstripContainer: {
+    width: '100%',
+    paddingVertical: 4,
+  },
   thumbnailItem: {
-    width: 56,
-    height: 56,
+    width: 60,
+    height: 60,
     borderRadius: 8,
     borderWidth: 2,
     overflow: 'hidden',
@@ -627,38 +860,55 @@ const styles = StyleSheet.create({
     top: 2,
     right: 2,
     backgroundColor: '#10B981',
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#FFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  thumbnailTimeText: {
+  thumbTimeBadge: {
     position: 'absolute',
     bottom: 1,
+    left: 2,
+    right: 2,
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    borderRadius: 3,
+    paddingVertical: 1,
+    alignItems: 'center',
+  },
+  thumbTimeText: {
     fontSize: 8,
     fontWeight: '700',
     color: '#FFF',
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    paddingHorizontal: 2,
-    borderRadius: 2,
   },
   bindActionBar: {
     width: '100%',
-    marginTop: 14,
+    marginTop: 12,
   },
   bindButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 12,
+    paddingVertical: 13,
     paddingHorizontal: 16,
     borderRadius: 12,
     borderWidth: 1,
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowRadius: 5,
+    elevation: 3,
+  },
+  bindButtonPrimary: {},
+  bindButtonLocked: {
+    backgroundColor: '#10B981',
+    borderColor: '#059669',
   },
   bindButtonText: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '800',
+    letterSpacing: 0.2,
   },
   lineNavRow: {
     flexDirection: 'row',
@@ -684,17 +934,37 @@ const styles = StyleSheet.create({
   fullscreenModal: {
     flex: 1,
     backgroundColor: '#000',
+    justifyContent: 'space-between',
+  },
+  fullscreenTopBar: {
+    paddingTop: 48,
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.6)',
+  },
+  fullscreenTitle: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '600',
   },
   fullscreenCloseBtn: {
-    position: 'absolute',
-    top: 48,
-    right: 24,
-    zIndex: 10,
+    padding: 6,
   },
   fullscreenModalImage: {
     width: '100%',
-    height: '100%',
+    height: '75%',
+  },
+  fullscreenBottomBar: {
+    padding: 20,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+  },
+  fullscreenSubText: {
+    color: '#CBD5E1',
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
   },
 });
