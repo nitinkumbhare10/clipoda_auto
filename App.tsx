@@ -56,8 +56,10 @@ export const THEMES = {
 };
 
 export default function App() {
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const colors = THEMES[theme];
+  // Default permanent dark mode (theme toggle removed per user request)
+  const colors = THEMES.dark;
+  const theme = 'dark' as const;
+  const [isProjectLoaded, setIsProjectLoaded] = useState(false);
 
   const TOP_SAFE_PADDING =
     Platform.OS === 'android'
@@ -66,65 +68,48 @@ export default function App() {
         : 42
       : 12;
 
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  };
-
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.bg }]}>
-      <StatusBar style={colors.statusBar} />
+      <StatusBar style="light" />
 
-      {/* App Top Bar */}
-      <View
-        style={[
-          styles.header,
-          {
-            backgroundColor: colors.headerBg,
-            borderBottomColor: colors.cardBorder,
-            paddingTop: TOP_SAFE_PADDING,
-          },
-        ]}
-      >
-        <View style={styles.headerLeft}>
-          <View style={[styles.logoBadge, { backgroundColor: colors.cyan + '20' }]}>
-            <Ionicons name="film-outline" size={20} color={colors.cyan} />
-          </View>
-          <View>
-            <View style={styles.titleRow}>
-              <Text style={[styles.appTitle, { color: colors.text }]}>Clipoda</Text>
-              <View style={[styles.versionBadge, { backgroundColor: colors.cyan + '18' }]}>
-                <Text style={[styles.versionText, { color: colors.cyan }]}>v1.0</Text>
-              </View>
-            </View>
-            <Text style={[styles.appSubtitle, { color: colors.textMuted }]}>
-              Video + Subtitle Frame Capture
-            </Text>
-          </View>
-        </View>
-
-        {/* Theme Toggle Button */}
-        <TouchableOpacity
+      {/* App Top Bar - Hidden on post-extract screen to maximize space and remove clutter */}
+      {!isProjectLoaded && (
+        <View
           style={[
-            styles.themeToggleBtn,
+            styles.header,
             {
-              backgroundColor: colors.inputBg,
-              borderColor: colors.inputBorder,
+              backgroundColor: colors.headerBg,
+              borderBottomColor: colors.cardBorder,
+              paddingTop: TOP_SAFE_PADDING,
             },
           ]}
-          onPress={toggleTheme}
-          activeOpacity={0.7}
         >
-          <Ionicons
-            name={theme === 'dark' ? 'sunny-outline' : 'moon-outline'}
-            size={18}
-            color={colors.cyan}
-          />
-        </TouchableOpacity>
-      </View>
+          <View style={styles.headerLeft}>
+            <View style={[styles.logoBadge, { backgroundColor: colors.cyan + '20' }]}>
+              <Ionicons name="film-outline" size={20} color={colors.cyan} />
+            </View>
+            <View>
+              <View style={styles.titleRow}>
+                <Text style={[styles.appTitle, { color: colors.text }]}>Clipoda</Text>
+                <View style={[styles.versionBadge, { backgroundColor: colors.cyan + '18' }]}>
+                  <Text style={[styles.versionText, { color: colors.cyan }]}>v1.0</Text>
+                </View>
+              </View>
+              <Text style={[styles.appSubtitle, { color: colors.textMuted }]}>
+                Video + Subtitle Frame Capture
+              </Text>
+            </View>
+          </View>
+        </View>
+      )}
 
       {/* Main Clipoda Tool Screen */}
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
-        <ClipodaTool theme={theme} colors={colors} />
+        <ClipodaTool
+          theme={theme}
+          colors={colors}
+          onProjectChange={(loaded) => setIsProjectLoaded(loaded)}
+        />
       </View>
     </SafeAreaView>
   );

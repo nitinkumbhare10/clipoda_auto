@@ -227,14 +227,16 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
     if (!isLastLine) onSelectLine(activeLineIndex + 1);
   };
 
-  // Dimensions
-  const screenWidth = Dimensions.get('window').width;
-  const maxAvailableWidth = Math.min(screenWidth - 32, 460);
+  // Dimensions - Maximized canvas size
+  const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
+  const maxAvailableWidth = screenWidth - 20;
   let canvasWidth = maxAvailableWidth;
   let canvasHeight = Math.round(canvasWidth / aspectRatio);
 
-  if (canvasHeight > 280) {
-    canvasHeight = 280;
+  // Maximum allowed canvas height: up to 52% of screen height (or up to 480px)
+  const maxCanvasHeight = Math.min(Math.round(screenHeight * 0.52), 480);
+  if (canvasHeight > maxCanvasHeight) {
+    canvasHeight = maxCanvasHeight;
     canvasWidth = Math.round(canvasHeight * aspectRatio);
   }
 
@@ -451,8 +453,8 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
             contentContainerStyle={{ paddingHorizontal: 4 }}
             renderItem={({ item, index }) => {
               const isSelected = index === previewFrameIndex;
+              const boundLine = lines.find((l) => l.boundFrame?.id === item.id);
               const isBoundToCurrent = currentLine?.boundFrame?.id === item.id;
-              const isBoundToAny = lines.some((l) => l.boundFrame?.id === item.id);
 
               return (
                 <TouchableOpacity
@@ -463,8 +465,8 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
                         ? colors.cyan
                         : isBoundToCurrent
                         ? '#10B981'
-                        : isBoundToAny
-                        ? 'rgba(0, 223, 216, 0.45)'
+                        : boundLine
+                        ? 'rgba(0, 223, 216, 0.55)'
                         : colors.cardBorder,
                       backgroundColor: colors.inputBg,
                       transform: [{ scale: isSelected ? 1.05 : 1 }],
@@ -476,17 +478,27 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
                 >
                   <Image source={{ uri: item.uri }} style={styles.thumbnailImage} resizeMode="cover" />
 
-                  {/* Bound badges */}
-                  {isBoundToCurrent && (
-                    <View style={styles.thumbCheckCircle}>
-                      <Ionicons name="checkmark" size={11} color="#FFF" />
+                  {/* Line Number Badge on Locked Screenshots (Issue #6) */}
+                  {boundLine && (
+                    <View
+                      style={[
+                        styles.thumbLineBadge,
+                        {
+                          backgroundColor: boundLine.index === activeLineIndex ? '#10B981' : colors.cyan,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.thumbLineBadgeText,
+                          { color: boundLine.index === activeLineIndex ? '#FFF' : '#000' },
+                        ]}
+                      >
+                        {boundLine.index + 1}
+                      </Text>
                     </View>
                   )}
-                  {isBoundToAny && !isBoundToCurrent && (
-                    <View style={[styles.thumbCheckCircle, { backgroundColor: colors.cyan }]}>
-                      <Ionicons name="lock-closed" size={8} color="#000" />
-                    </View>
-                  )}
+
                   <View style={styles.thumbTimeBadge}>
                     <Text style={styles.thumbTimeText}>{item.formattedTime}</Text>
                   </View>
@@ -602,15 +614,15 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    paddingHorizontal: 16,
-    paddingTop: 8,
+    paddingHorizontal: 8,
+    paddingTop: 4,
     paddingBottom: 4,
   },
   dialogueBox: {
     borderWidth: 1,
-    borderRadius: 14,
-    padding: 12,
-    marginBottom: 10,
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 8,
   },
   dialogueHeader: {
     flexDirection: 'row',
@@ -693,10 +705,10 @@ const styles = StyleSheet.create({
   },
   canvasCard: {
     borderWidth: 1,
-    borderRadius: 16,
-    padding: 12,
+    borderRadius: 14,
+    padding: 6,
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 8,
   },
   imageWrapper: {
     borderRadius: 12,
@@ -855,18 +867,22 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  thumbCheckCircle: {
+  thumbLineBadge: {
     position: 'absolute',
     top: 2,
     right: 2,
-    backgroundColor: '#10B981',
-    width: 16,
+    minWidth: 16,
     height: 16,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#FFF',
+    paddingHorizontal: 3,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  thumbLineBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
   },
   thumbTimeBadge: {
     position: 'absolute',

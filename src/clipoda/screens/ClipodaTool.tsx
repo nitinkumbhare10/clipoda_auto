@@ -28,11 +28,12 @@ export interface ClipodaToolProps {
   onExit?: () => void;
   theme: 'dark' | 'light';
   colors: any;
+  onProjectChange?: (isLoaded: boolean) => void;
 }
 
 type FilterMode = 'all' | 'unassigned' | 'locked';
 
-export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
+export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors, onProjectChange }) => {
   // Video selection state
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [videoName, setVideoName] = useState<string>('');
@@ -66,20 +67,10 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
 
   const listRef = useRef<FlatList<SubtitleLine>>(null);
 
-  // Auto-scroll list to active line when activeLineIndex changes (UX-1 / Tier 1)
+  // Notify parent when project is loaded to hide top app header
   useEffect(() => {
-    if (project && listRef.current && activeLineIndex >= 0) {
-      try {
-        listRef.current.scrollToIndex({
-          index: activeLineIndex,
-          animated: true,
-          viewPosition: 0.35,
-        });
-      } catch {
-        // FlatList may not have measured offset yet, safe fallback
-      }
-    }
-  }, [activeLineIndex, project]);
+    onProjectChange?.(!!project);
+  }, [project, onProjectChange]);
 
   // 1. Pick Video from Gallery or Files
   const handlePickVideo = async () => {
@@ -533,56 +524,9 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
               </View>
             )}
 
-            {/* Interactive Top Workspace Header (UI-2, UI-13) */}
+            {/* Top Workspace Header: Canvas & Filmstrip Viewer */}
             {project && (
               <View>
-                {/* Unified Progress Status Card */}
-                <View
-                  style={[
-                    styles.boundProgressCard,
-                    {
-                      backgroundColor: colors.card,
-                      borderColor: isAllLocked ? '#10B98160' : colors.cardBorder,
-                    },
-                  ]}
-                >
-                  <View style={styles.boundProgressHeader}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Ionicons
-                        name={isAllLocked ? 'checkmark-circle' : 'images-outline'}
-                        size={17}
-                        color={isAllLocked ? '#10B981' : colors.cyan}
-                      />
-                      <Text style={[styles.boundProgressTitle, { color: colors.text }]}>
-                        Progress: <Text style={{ color: isAllLocked ? '#10B981' : colors.cyan }}>{boundLinesCount}</Text> / {totalLinesCount} Locked
-                      </Text>
-                    </View>
-
-                    {isAllLocked ? (
-                      <View style={styles.allDoneBadge}>
-                        <Text style={styles.allDoneBadgeText}>100% Ready to Export! 🎉</Text>
-                      </View>
-                    ) : (
-                      <Text style={[styles.boundProgressPercent, { color: colors.textMuted }]}>
-                        {Math.round((boundLinesCount / totalLinesCount) * 100)}%
-                      </Text>
-                    )}
-                  </View>
-
-                  {/* Enhanced 8px progress track (UI-13) */}
-                  <View style={[styles.progressBarTrackElevated, { backgroundColor: colors.inputBg }]}>
-                    <View
-                      style={[
-                        styles.progressBarFill,
-                        {
-                          backgroundColor: isAllLocked ? '#10B981' : colors.cyan,
-                          width: `${(boundLinesCount / totalLinesCount) * 100}%`,
-                        },
-                      ]}
-                    />
-                  </View>
-                </View>
-
                 {/* Top Canvas & Filmstrip Viewer */}
                 <ClipodaViewer
                   lines={project.lines}
@@ -719,7 +663,7 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
                 )}
                 {isBound && (
                   <View style={styles.lineCardLockBadge}>
-                    <Ionicons name="checkmark" size={10} color="#FFF" />
+                    <Text style={styles.lineCardLockNumber}>{item.index + 1}</Text>
                   </View>
                 )}
               </View>
@@ -804,7 +748,7 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
         contentContainerStyle={{ paddingBottom: 110 }}
       />
 
-      {/* 6. BOTTOM STICKY BAR: Glassmorphic Safe Export Bar (UI-4, UX-13) */}
+      {/* 6. BOTTOM STICKY BAR: Red when incomplete, Green when 100% complete */}
       {project && (
         <View
           style={[
@@ -820,8 +764,8 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
             style={[
               styles.saveZipButton,
               {
-                backgroundColor: boundLinesCount > 0 ? (isAllLocked ? '#10B981' : colors.cyan) : colors.inputBg,
-                opacity: boundLinesCount > 0 && !isExporting ? 1 : 0.45,
+                backgroundColor: isAllLocked ? '#10B981' : '#EF4444',
+                opacity: boundLinesCount > 0 && !isExporting ? 1 : 0.6,
               },
             ]}
             disabled={boundLinesCount === 0 || isExporting}
@@ -830,18 +774,18 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors }) => {
           >
             {isExporting ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <ActivityIndicator size="small" color="#000" />
-                <Text style={[styles.saveZipButtonText, { color: '#000' }]}>
+                <ActivityIndicator size="small" color="#FFF" />
+                <Text style={[styles.saveZipButtonText, { color: '#FFF' }]}>
                   {exportProgressText || 'Compressing ZIP...'}
                 </Text>
               </View>
             ) : (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Ionicons name="archive" size={20} color={boundLinesCount > 0 && isAllLocked ? '#FFF' : '#000'} />
+                <Ionicons name="archive" size={20} color="#FFF" />
                 <Text
                   style={[
                     styles.saveZipButtonText,
-                    { color: boundLinesCount > 0 && isAllLocked ? '#FFF' : '#000' },
+                    { color: '#FFF' },
                   ]}
                 >
                   Save Locked Screenshots ({boundLinesCount}/{totalLinesCount})
@@ -1118,11 +1062,17 @@ const styles = StyleSheet.create({
     top: 2,
     right: 2,
     backgroundColor: '#10B981',
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 3,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  lineCardLockNumber: {
+    color: '#FFF',
+    fontSize: 9,
+    fontWeight: '800',
   },
   lineCardMiddle: {
     flex: 1,
