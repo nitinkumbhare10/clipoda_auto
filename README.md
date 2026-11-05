@@ -69,8 +69,9 @@ npx expo start --web
 ## 📦 Downloads & Builds
 
 ### 📱 Android APK (Expo EAS)
-- **APK Download**: [vTDb1xuKS56qJQEyaXaeI7iHHuzPM2Tc-PNln7r33VA.apk](https://expo.dev/artifacts/eas/vTDb1xuKS56qJQEyaXaeI7iHHuzPM2Tc-PNln7r33VA.apk)
-- **EAS Build ID**: `e0c6ccc6-9dfc-437f-a6e1-3b01801863a0`
+- **Local Download File**: [`/home/solitude/Downloads/Clipoda.apk`](file:///home/solitude/Downloads/Clipoda.apk) (~30 MB)
+- **Cloud Direct Download URL**: [Clipoda-v1.0.0.apk (EAS Artifact)](https://expo.dev/artifacts/eas/4qR3v1AEswhEKqhNu_6TKvnT-09kCmX7CIYT3lh9OmI.apk)
+- **EAS Build Page**: [Build 11db4b7f-5215-4b0e-9a33-8a85065e700d](https://expo.dev/accounts/nitinkumbhares-team/projects/clipoda/builds/11db4b7f-5215-4b0e-9a33-8a85065e700d)
 
 ### 💻 Windows Desktop (.exe)
 - **Direct Downloads Path**: [`/home/solitude/Downloads/Clipoda.exe`](file:///home/solitude/Downloads/Clipoda.exe) (~78 MB)
