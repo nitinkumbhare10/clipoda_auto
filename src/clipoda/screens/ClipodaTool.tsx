@@ -22,6 +22,7 @@ import {
 import { ClipodaViewer } from '../components/ClipodaViewer';
 import { PasteSubtitlesModal } from '../components/PasteSubtitlesModal';
 import { VideoFrameExtractor } from '../services/clipodaService';
+import { ProjectStorageService, SavedProjectSummary } from '../services/projectStorage';
 import { ClipodaFrame, ClipodaProject, SubtitleLine } from '../types';
 
 export interface ClipodaToolProps {
@@ -65,7 +66,24 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors, onProje
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportProgressText, setExportProgressText] = useState<string>('');
 
+  // Saved projects state
+  const [savedProjects, setSavedProjects] = useState<SavedProjectSummary[]>([]);
+  const [isSavingProject, setIsSavingProject] = useState<boolean>(false);
+
   const listRef = useRef<FlatList<SubtitleLine>>(null);
+
+  const refreshSavedProjects = async () => {
+    try {
+      const list = await ProjectStorageService.getSavedProjects();
+      setSavedProjects(list);
+    } catch (err) {
+      console.warn('Failed to load saved projects:', err);
+    }
+  };
+
+  useEffect(() => {
+    refreshSavedProjects();
+  }, []);
 
   // Notify parent when project is loaded to hide top app header
   useEffect(() => {
@@ -192,6 +210,11 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors, onProje
       setProject(newProj);
       setActiveLineIndex(0);
       setFilterMode('all');
+
+      // Persist new project to local storage
+      ProjectStorageService.saveProject(newProj)
+        .then(() => refreshSavedProjects())
+        .catch((err) => console.warn('Failed to auto-save extracted project:', err));
     } catch (err: any) {
       Alert.alert('Notice', err.message || 'Failed to extract video screenshots.');
     } finally {
@@ -204,20 +227,77 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors, onProje
   const handleBindFrameToLine = (lineIndex: number, frame: ClipodaFrame | null) => {
     if (!project) return;
 
-    setProject((prev) => {
-      if (!prev) return null;
-      const updatedLines = [...prev.lines];
-      if (updatedLines[lineIndex]) {
-        updatedLines[lineIndex] = {
-          ...updatedLines[lineIndex],
-          boundFrame: frame,
-        };
-      }
-      return {
-        ...prev,
-        lines: updatedLines,
+    const updatedLines = [...project.lines];
+    if (updatedLines[lineIndex]) {
+      updatedLines[lineIndex] = {
+        ...updatedLines[lineIndex],
+        boundFrame: frame,
       };
-    });
+    }
+    const updatedProj: ClipodaProject = {
+      ...project,
+      lines: updatedLines,
+    };
+
+    setProject(updatedProj);
+
+    // Auto-persist changes locally
+    ProjectStorageService.saveProject(updatedProj)
+      .then(() => refreshSavedProjects())
+      .catch((err) => console.warn('Auto-save error:', err));
+  };
+
+  // Explicit Save Current Project
+  const handleSaveCurrentProject = async () => {
+    if (!project) return;
+    try {
+      setIsSavingProject(true);
+      await ProjectStorageService.saveProject(project);
+      await refreshSavedProjects();
+      Alert.alert(
+        'Project Saved! 💾',
+        'All extracted screenshots and locked lines are saved locally on your device.'
+      );
+    } catch (err: any) {
+      Alert.alert('Save Error', err.message || 'Failed to save project locally.');
+    } finally {
+      setIsSavingProject(false);
+    }
+  };
+
+  // Open / Resume a saved project
+  const handleOpenSavedProject = async (id: string) => {
+    try {
+      const loaded = await ProjectStorageService.loadProject(id);
+      if (loaded) {
+        setProject(loaded);
+        setActiveLineIndex(0);
+        setFilterMode('all');
+      } else {
+        Alert.alert('Error', 'Could not open saved project.');
+      }
+    } catch (err: any) {
+      Alert.alert('Error', err.message || 'Failed to open saved project.');
+    }
+  };
+
+  // Delete a saved project
+  const handleDeleteSavedProject = (id: string, name: string) => {
+    Alert.alert(
+      'Delete Saved Project?',
+      `Are you sure you want to delete "${name}"? This will permanently remove its saved screenshots and locked lines from your device.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            await ProjectStorageService.deleteProject(id);
+            await refreshSavedProjects();
+          },
+        },
+      ]
+    );
   };
 
   // 5. Export ONLY bound screenshots sequentially: 1.jpg, 2.jpg, 3.jpg ...
@@ -524,6 +604,143 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors, onProje
               </View>
             )}
 
+            {/* Saved Projects Section (when on input screen) */}
+            {!project && savedProjects.length > 0 && (
+              <View style={styles.savedProjectsSection}>
+                <View style={styles.savedProjectsHeader}>
+                  <View style={styles.savedProjectsTitleRow}>
+                    <Ionicons name="folder-open-outline" size={18} color={colors.cyan} />
+                    <Text style={[styles.savedProjectsTitle, { color: colors.text }]}>
+                      Saved Projects
+                    </Text>
+                  </View>
+                  <View style={[styles.savedProjectsCountBadge, { backgroundColor: colors.cyan + '20' }]}>
+                    <Text style={[styles.savedProjectsCountText, { color: colors.cyan }]}>
+                      {savedProjects.length}
+                    </Text>
+                  </View>
+                </View>
+
+                {savedProjects.map((item) => {
+                  const isDone = item.totalLines > 0 && item.boundCount === item.totalLines;
+                  const dateStr = new Date(item.savedAt).toLocaleDateString(undefined, {
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+
+                  return (
+                    <View
+                      key={item.id}
+                      style={[
+                        styles.savedProjectCard,
+                        {
+                          backgroundColor: colors.card,
+                          borderColor: colors.cardBorder,
+                        },
+                      ]}
+                    >
+                      {/* Thumbnail Preview */}
+                      <TouchableOpacity
+                        activeOpacity={0.8}
+                        onPress={() => handleOpenSavedProject(item.id)}
+                        style={styles.savedProjectThumbWrapper}
+                      >
+                        {item.previewUri ? (
+                          <Image
+                            source={{ uri: item.previewUri }}
+                            style={styles.savedProjectThumb}
+                            resizeMode="cover"
+                          />
+                        ) : (
+                          <View
+                            style={[
+                              styles.savedProjectThumb,
+                              styles.savedProjectThumbPlaceholder,
+                              { backgroundColor: colors.inputBg },
+                            ]}
+                          >
+                            <Ionicons name="film-outline" size={20} color={colors.textMuted} />
+                          </View>
+                        )}
+                      </TouchableOpacity>
+
+                      {/* Project Info */}
+                      <TouchableOpacity
+                        activeOpacity={0.8}
+                        onPress={() => handleOpenSavedProject(item.id)}
+                        style={styles.savedProjectInfo}
+                      >
+                        <Text style={[styles.savedProjectName, { color: colors.text }]} numberOfLines={1}>
+                          {item.videoName}
+                        </Text>
+                        {item.subtitleFileName ? (
+                          <Text
+                            style={[styles.savedProjectSubtitle, { color: colors.textMuted }]}
+                            numberOfLines={1}
+                          >
+                            {item.subtitleFileName}
+                          </Text>
+                        ) : null}
+
+                        <View style={styles.savedProjectMetaRow}>
+                          <View
+                            style={[
+                              styles.savedProjectPill,
+                              {
+                                backgroundColor: isDone ? '#10B98120' : colors.cyan + '18',
+                                borderColor: isDone ? '#10B98150' : colors.cyan + '40',
+                              },
+                            ]}
+                          >
+                            <Ionicons
+                              name={isDone ? 'checkmark-circle' : 'bookmark-outline'}
+                              size={11}
+                              color={isDone ? '#10B981' : colors.cyan}
+                            />
+                            <Text
+                              style={[
+                                styles.savedProjectPillText,
+                                { color: isDone ? '#10B981' : colors.cyan },
+                              ]}
+                            >
+                              {item.boundCount}/{item.totalLines} Locked
+                            </Text>
+                          </View>
+
+                          <Text style={[styles.savedProjectDate, { color: colors.textMuted }]}>
+                            {dateStr}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+
+                      {/* Actions */}
+                      <View style={styles.savedProjectActions}>
+                        <TouchableOpacity
+                          style={[styles.savedProjectOpenBtn, { backgroundColor: colors.cyan }]}
+                          onPress={() => handleOpenSavedProject(item.id)}
+                          activeOpacity={0.8}
+                          accessibilityLabel="Open Project"
+                        >
+                          <Ionicons name="play" size={13} color="#000" />
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[styles.savedProjectDeleteBtn, { backgroundColor: '#EF444415' }]}
+                          onPress={() => handleDeleteSavedProject(item.id, item.videoName)}
+                          activeOpacity={0.7}
+                          accessibilityLabel="Delete Project"
+                        >
+                          <Ionicons name="trash-outline" size={15} color="#EF4444" />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+
             {/* Top Workspace Header: Canvas & Filmstrip Viewer */}
             {project && (
               <View>
@@ -538,6 +755,8 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors, onProje
                   theme={theme}
                   videoName={project.videoName}
                   onResetProject={handleResetProject}
+                  onSaveProject={handleSaveCurrentProject}
+                  isSavingProject={isSavingProject}
                 />
 
                 {/* Filter Tabs & Search Header (UI-14, UX-2) */}
@@ -1181,5 +1400,112 @@ const styles = StyleSheet.create({
   exportModalSub: {
     fontSize: 13,
     textAlign: 'center',
+  },
+  /* Saved Projects Section Styles */
+  savedProjectsSection: {
+    marginTop: 18,
+    marginBottom: 20,
+  },
+  savedProjectsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    marginBottom: 10,
+  },
+  savedProjectsTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  savedProjectsTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+  },
+  savedProjectsCountBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 10,
+  },
+  savedProjectsCountText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  savedProjectCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 10,
+    gap: 10,
+  },
+  savedProjectThumbWrapper: {
+    width: 64,
+    height: 48,
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
+  savedProjectThumb: {
+    width: '100%',
+    height: '100%',
+  },
+  savedProjectThumbPlaceholder: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  savedProjectInfo: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  savedProjectName: {
+    fontSize: 13,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  savedProjectSubtitle: {
+    fontSize: 11,
+    marginBottom: 4,
+  },
+  savedProjectMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  savedProjectPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    borderWidth: 1,
+  },
+  savedProjectPillText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  savedProjectDate: {
+    fontSize: 10,
+  },
+  savedProjectActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  savedProjectOpenBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  savedProjectDeleteBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

@@ -23,6 +23,8 @@ interface ViewerProps {
   theme: 'dark' | 'light';
   videoName?: string;
   onResetProject?: () => void;
+  onSaveProject?: () => void;
+  isSavingProject?: boolean;
 }
 
 export const ClipodaViewer: React.FC<ViewerProps> = ({
@@ -33,6 +35,8 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
   onBindFrameToLine,
   colors,
   onResetProject,
+  onSaveProject,
+  isSavingProject,
 }) => {
   const currentLine = lines[activeLineIndex] || lines[0];
 
@@ -292,6 +296,33 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
                 <Ionicons name="time-outline" size={12} color={colors.cyan} style={{ marginRight: 3 }} />
                 <Text style={[styles.timeJumpBtnText, { color: colors.cyan }]}>
                   {currentLine.formattedStart || '00:00'}
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            {onSaveProject && (
+              <TouchableOpacity
+                onPress={onSaveProject}
+                style={[
+                  styles.smallSaveBtn,
+                  {
+                    backgroundColor: '#10B98120',
+                    borderColor: '#10B98150',
+                  },
+                ]}
+                activeOpacity={0.7}
+                disabled={isSavingProject}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityLabel="Save Project Locally"
+              >
+                <Ionicons
+                  name={isSavingProject ? 'sync-outline' : 'bookmark-outline'}
+                  size={12}
+                  color="#10B981"
+                  style={{ marginRight: 3 }}
+                />
+                <Text style={[styles.smallSaveBtnText, { color: '#10B981' }]}>
+                  {isSavingProject ? 'Saving...' : 'Save'}
                 </Text>
               </TouchableOpacity>
             )}
@@ -697,6 +728,18 @@ const styles = StyleSheet.create({
   smallNewBtnText: {
     fontSize: 11,
     fontWeight: '600',
+  },
+  smallSaveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  smallSaveBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   dialogueText: {
     fontSize: 15,
