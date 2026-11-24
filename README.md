@@ -75,9 +75,15 @@ npx expo start --web
 
 ### 💻 Windows Desktop (.exe)
 - **Direct Downloads Path**: [`/home/solitude/Downloads/Clipoda.exe`](file:///home/solitude/Downloads/Clipoda.exe) (~78 MB)
+- **Desktop Shortcut Executable**: [`/home/solitude/Desktop/Clipoda.exe`](file:///home/solitude/Desktop/Clipoda.exe) (~78 MB)
 - **Standalone Portable Executable**: [`desktop/dist-electron/Clipoda 1.0.0.exe`](file:///home/solitude/Desktop/Micro%20Saas/Apps/clipoda/desktop/dist-electron/Clipoda%201.0.0.exe) (~78 MB)
-- **Pre-packaged Zip**: [`desktop/dist-electron/Clipoda-1.0.0-win-x64.zip`](file:///home/solitude/Desktop/Micro%20Saas/Apps/clipoda/desktop/dist-electron/Clipoda-1.0.0-win-x64.zip) (~114 MB)
+- **Pre-packaged Zip**: [`desktop/dist-electron/Clipoda-1.0.0-win.zip`](file:///home/solitude/Desktop/Micro%20Saas/Apps/clipoda/desktop/dist-electron/Clipoda-1.0.0-win.zip) (~110 MB)
 - **Unpacked Folder**: [`desktop/dist-electron/win-unpacked/`](file:///home/solitude/Desktop/Micro%20Saas/Apps/clipoda/desktop/dist-electron/win-unpacked)
+
+### 🐧 Linux Desktop (AppImage & Desktop Launcher)
+- **Desktop Clickable Icon**: [`/home/solitude/Desktop/Clipoda.desktop`](file:///home/solitude/Desktop/Clipoda.desktop) *(Double-click on desktop to launch)*
+- **AppImage Standalone**: [`/home/solitude/.local/share/clipoda/Clipoda.AppImage`](file:///home/solitude/.local/share/clipoda/Clipoda.AppImage) (~107 MB)
+- **Dist Build Artifact**: [`desktop/dist-electron/Clipoda-1.0.0.AppImage`](file:///home/solitude/Desktop/Micro%20Saas/Apps/clipoda/desktop/dist-electron/Clipoda-1.0.0.AppImage) (~107 MB)
 
 ---
 
