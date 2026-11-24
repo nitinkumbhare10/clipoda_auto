@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ClipodaFrame, SubtitleLine } from '../types';
 import { SemanticFrameMatcher, SemanticMatchSuggestion } from './semanticMatcher';
 
-const API_BASE_URL = 'https://api.twelvelabs.io/v1.2';
+const API_BASE_URL = 'https://api.twelvelabs.io/v1.3';
 const STORAGE_KEY_API_KEY = '@clipoda_twelvelabs_api_key';
 const STORAGE_KEY_INDEX_PREFIX = '@clipoda_tl_index_';
 

@@ -5,7 +5,7 @@
 
 import { SemanticFrameMatcher } from './semanticMatcher';
 
-const API_BASE_URL = 'https://api.twelvelabs.io/v1.2';
+const API_BASE_URL = 'https://api.twelvelabs.io/v1.3';
 const STORAGE_KEY_API_KEY = 'clipoda_twelvelabs_api_key';
 const STORAGE_KEY_INDEX_PREFIX = 'clipoda_tl_index_';
 
@@ -109,7 +109,7 @@ export class TwelveLabsService {
   }
 
   /**
-   * Create a new Marengo 2.6 index in Twelve Labs
+   * Create a new Marengo index in Twelve Labs
    */
   static async createIndex(indexName) {
     const apiKey = TwelveLabsService.getApiKey();
@@ -127,10 +127,10 @@ export class TwelveLabsService {
       },
       body: JSON.stringify({
         index_name: cleanName,
-        engines: [
+        models: [
           {
-            engine_name: 'marengo2.6',
-            engine_options: ['visual', 'conversation'],
+            model_name: 'marengo3.0',
+            model_options: ['visual', 'audio'],
           },
         ],
       }),
@@ -158,9 +158,9 @@ export class TwelveLabsService {
 
     const formData = new FormData();
     formData.append('index_id', indexId);
-    formData.append('video_file', videoFile);
+    formData.append('file', videoFile);
 
-    const res = await fetch(`${API_BASE_URL}/tasks/transcode-and-index`, {
+    const res = await fetch(`${API_BASE_URL}/tasks`, {
       method: 'POST',
       headers: {
         'x-api-key': apiKey,
