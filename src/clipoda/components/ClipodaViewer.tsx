@@ -25,6 +25,8 @@ interface ViewerProps {
   onResetProject?: () => void;
   onSaveProject?: () => void;
   isSavingProject?: boolean;
+  onStartAutoMatch?: () => void;
+  isMatching?: boolean;
 }
 
 export const ClipodaViewer: React.FC<ViewerProps> = ({
@@ -37,6 +39,8 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
   onResetProject,
   onSaveProject,
   isSavingProject,
+  onStartAutoMatch,
+  isMatching,
 }) => {
   const currentLine = lines[activeLineIndex] || lines[0];
 
@@ -296,6 +300,33 @@ export const ClipodaViewer: React.FC<ViewerProps> = ({
                 <Ionicons name="time-outline" size={12} color={colors.cyan} style={{ marginRight: 3 }} />
                 <Text style={[styles.timeJumpBtnText, { color: colors.cyan }]}>
                   {currentLine.formattedStart || '00:00'}
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            {onStartAutoMatch && (
+              <TouchableOpacity
+                onPress={onStartAutoMatch}
+                style={[
+                  styles.smallSaveBtn,
+                  {
+                    backgroundColor: colors.cyan + '20',
+                    borderColor: colors.cyan + '50',
+                  },
+                ]}
+                activeOpacity={0.7}
+                disabled={isMatching}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityLabel="AI Semantic Auto-Match"
+              >
+                <Ionicons
+                  name={isMatching ? 'sync-outline' : 'sparkles'}
+                  size={12}
+                  color={colors.cyan}
+                  style={{ marginRight: 3 }}
+                />
+                <Text style={[styles.smallSaveBtnText, { color: colors.cyan }]}>
+                  {isMatching ? 'Matching...' : 'Auto-Match'}
                 </Text>
               </TouchableOpacity>
             )}

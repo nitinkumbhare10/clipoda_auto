@@ -21,8 +21,10 @@ import {
 } from 'react-native';
 import { ClipodaViewer } from '../components/ClipodaViewer';
 import { PasteSubtitlesModal } from '../components/PasteSubtitlesModal';
+import { SemanticReviewModal } from '../components/SemanticReviewModal';
 import { VideoFrameExtractor } from '../services/clipodaService';
 import { ProjectStorageService, SavedProjectSummary } from '../services/projectStorage';
+import { SemanticFrameMatcher, SemanticMatchSuggestion } from '../services/semanticMatcher';
 import { ClipodaFrame, ClipodaProject, SubtitleLine } from '../types';
 
 export interface ClipodaToolProps {
@@ -65,6 +67,11 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors, onProje
   // Export state & modal (UX-8 / Tier 2)
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportProgressText, setExportProgressText] = useState<string>('');
+
+  // Semantic Auto-Match state
+  const [isMatching, setIsMatching] = useState<boolean>(false);
+  const [semanticSuggestions, setSemanticSuggestions] = useState<SemanticMatchSuggestion[]>([]);
+  const [reviewModalVisible, setReviewModalVisible] = useState<boolean>(false);
 
   // Saved projects state
   const [savedProjects, setSavedProjects] = useState<SavedProjectSummary[]>([]);
@@ -297,6 +304,60 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors, onProje
           },
         },
       ]
+    );
+  };
+
+  // Start AI Semantic Auto-Match
+  const handleStartAutoMatch = () => {
+    if (!project || !project.lines.length || !project.allFrames.length) {
+      Alert.alert('Notice', 'Please load video screenshots and subtitle lines first.');
+      return;
+    }
+
+    setIsMatching(true);
+    try {
+      const suggestions = SemanticFrameMatcher.matchLinesToFrames(
+        project.lines,
+        project.allFrames
+      );
+      setSemanticSuggestions(suggestions);
+      setReviewModalVisible(true);
+    } catch (err: any) {
+      Alert.alert('Auto-Match Error', err.message || 'Could not auto-match frames.');
+    } finally {
+      setIsMatching(false);
+    }
+  };
+
+  // Apply approved matches from Human-In-The-Loop review modal
+  const handleApplySemanticMatches = (accepted: SemanticMatchSuggestion[]) => {
+    if (!project || !accepted.length) return;
+
+    const updatedLines = [...project.lines];
+    accepted.forEach((item) => {
+      if (updatedLines[item.lineIndex]) {
+        updatedLines[item.lineIndex] = {
+          ...updatedLines[item.lineIndex],
+          boundFrame: item.suggestedFrame,
+        };
+      }
+    });
+
+    const updatedProj: ClipodaProject = {
+      ...project,
+      lines: updatedLines,
+    };
+
+    setProject(updatedProj);
+
+    // Auto-save changes locally
+    ProjectStorageService.saveProject(updatedProj)
+      .then(() => refreshSavedProjects())
+      .catch((err) => console.warn('Auto-save error:', err));
+
+    Alert.alert(
+      'Auto-Match Applied! ✨',
+      `Successfully matched and locked ${accepted.length} screenshots to dialogue lines.`
     );
   };
 
@@ -757,6 +818,8 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors, onProje
                   onResetProject={handleResetProject}
                   onSaveProject={handleSaveCurrentProject}
                   isSavingProject={isSavingProject}
+                  onStartAutoMatch={handleStartAutoMatch}
+                  isMatching={isMatching}
                 />
 
                 {/* Filter Tabs & Search Header (UI-14, UX-2) */}
@@ -1037,6 +1100,15 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors, onProje
         }}
         colors={colors}
         theme={theme}
+      />
+
+      {/* Semantic Auto-Match Review Modal (Human-In-The-Loop) */}
+      <SemanticReviewModal
+        visible={reviewModalVisible}
+        onClose={() => setReviewModalVisible(false)}
+        suggestions={semanticSuggestions}
+        onApplyMatches={handleApplySemanticMatches}
+        colors={colors}
       />
     </SafeAreaView>
   );
