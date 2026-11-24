@@ -1,0 +1,473 @@
+/**
+ * Twelve Labs API Integration Service
+ * State-of-the-Art Video Multimodal Semantic Understanding Engine (Marengo 2.6)
+ */
+
+import { SemanticFrameMatcher } from './semanticMatcher';
+
+const API_BASE_URL = 'https://api.twelvelabs.io/v1.2';
+const STORAGE_KEY_API_KEY = 'clipoda_twelvelabs_api_key';
+const STORAGE_KEY_INDEX_PREFIX = 'clipoda_tl_index_';
+
+export class TwelveLabsService {
+  /**
+   * Get user stored API Key
+   */
+  static getApiKey() {
+    try {
+      return localStorage.getItem(STORAGE_KEY_API_KEY) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  /**
+   * Set and persist user API Key
+   */
+  static setApiKey(key) {
+    try {
+      if (!key) {
+        localStorage.removeItem(STORAGE_KEY_API_KEY);
+      } else {
+        localStorage.setItem(STORAGE_KEY_API_KEY, key.trim());
+      }
+    } catch (err) {
+      console.warn('Failed to save Twelve Labs API key:', err);
+    }
+  }
+
+  /**
+   * Check if user has configured an API key
+   */
+  static hasApiKey() {
+    const key = TwelveLabsService.getApiKey();
+    return Boolean(key && key.trim().length > 0);
+  }
+
+  /**
+   * Validate API Key by fetching user indexes
+   */
+  static async validateApiKey(key) {
+    const apiKey = (key || TwelveLabsService.getApiKey()).trim();
+    if (!apiKey) {
+      return { success: false, error: 'API Key is empty.' };
+    }
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/indexes?page=1&page_limit=1`, {
+        method: 'GET',
+        headers: {
+          'x-api-key': apiKey,
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        return {
+          success: false,
+          error: errorData.message || `Twelve Labs returned HTTP ${res.status}`,
+        };
+      }
+
+      const data = await res.json();
+      return { success: true, data };
+    } catch (err) {
+      return {
+        success: false,
+        error: err.message || 'Network error connecting to Twelve Labs API.',
+      };
+    }
+  }
+
+  /**
+   * Retrieve cached index information for a specific video file
+   */
+  static getCachedIndex(videoName, videoSize) {
+    try {
+      const cacheKey = `${STORAGE_KEY_INDEX_PREFIX}${videoName}_${videoSize || 0}`;
+      const saved = localStorage.getItem(cacheKey);
+      if (saved) {
+        return JSON.parse(saved);
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  /**
+   * Cache index information for a video file
+   */
+  static setCachedIndex(videoName, videoSize, indexData) {
+    try {
+      const cacheKey = `${STORAGE_KEY_INDEX_PREFIX}${videoName}_${videoSize || 0}`;
+      localStorage.setItem(cacheKey, JSON.stringify(indexData));
+    } catch (err) {
+      console.warn('Failed to cache video index info:', err);
+    }
+  }
+
+  /**
+   * Create a new Marengo 2.6 index in Twelve Labs
+   */
+  static async createIndex(indexName) {
+    const apiKey = TwelveLabsService.getApiKey();
+    if (!apiKey) throw new Error('Twelve Labs API Key is missing. Please configure it in settings.');
+
+    const cleanName = (indexName || `clipoda_${Date.now()}`)
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 30);
+
+    const res = await fetch(`${API_BASE_URL}/indexes`, {
+      method: 'POST',
+      headers: {
+        'x-api-key': apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        index_name: cleanName,
+        engines: [
+          {
+            engine_name: 'marengo2.6',
+            engine_options: ['visual', 'conversation'],
+          },
+        ],
+      }),
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.message || `Failed to create Twelve Labs index: HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+    return data._id; // Index ID
+  }
+
+  /**
+   * Upload video file and create an indexing task
+   */
+  static async uploadAndIndexVideo(indexId, videoFile, onProgress) {
+    const apiKey = TwelveLabsService.getApiKey();
+    if (!apiKey) throw new Error('Twelve Labs API Key is missing.');
+
+    if (onProgress) {
+      onProgress({ status: 'uploading', message: 'Uploading video to Twelve Labs...', percent: 10 });
+    }
+
+    const formData = new FormData();
+    formData.append('index_id', indexId);
+    formData.append('video_file', videoFile);
+
+    const res = await fetch(`${API_BASE_URL}/tasks/transcode-and-index`, {
+      method: 'POST',
+      headers: {
+        'x-api-key': apiKey,
+      },
+      body: formData,
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.message || `Video upload failed: HTTP ${res.status}`);
+    }
+
+    const taskData = await res.json();
+    const taskId = taskData._id;
+
+    // Poll until ready
+    return TwelveLabsService.pollIndexingTask(taskId, onProgress);
+  }
+
+  /**
+   * Poll indexing task status until ready
+   */
+  static async pollIndexingTask(taskId, onProgress) {
+    const apiKey = TwelveLabsService.getApiKey();
+    let isComplete = false;
+    let attempts = 0;
+    const maxAttempts = 150; // max ~7.5 minutes
+
+    while (!isComplete && attempts < maxAttempts) {
+      attempts++;
+      await new Promise((r) => setTimeout(r, 3000));
+
+      const res = await fetch(`${API_BASE_URL}/tasks/${taskId}`, {
+        method: 'GET',
+        headers: {
+          'x-api-key': apiKey,
+        },
+      });
+
+      if (!res.ok) {
+        continue;
+      }
+
+      const task = await res.json();
+      const status = task.status; // pending, validating, indexing, ready, failed
+
+      if (onProgress) {
+        let estPercent = 20;
+        if (status === 'validating') estPercent = 35;
+        if (status === 'indexing') estPercent = 50 + Math.min(40, attempts * 2);
+        if (status === 'ready') estPercent = 100;
+
+        onProgress({
+          status,
+          message: `Twelve Labs AI Indexing: ${status} (${attempts * 3}s)...`,
+          percent: estPercent,
+        });
+      }
+
+      if (status === 'ready') {
+        isComplete = true;
+        return {
+          videoId: task.video_id,
+          taskId: task._id,
+        };
+      }
+
+      if (status === 'failed' || status === 'error') {
+        throw new Error(task.message || `Twelve Labs indexing failed with status: ${status}`);
+      }
+    }
+
+    throw new Error('Twelve Labs indexing timed out. Please try again.');
+  }
+
+  /**
+   * Query Twelve Labs Search API for a single line text
+   */
+  static async searchLineClips(indexId, queryText) {
+    const apiKey = TwelveLabsService.getApiKey();
+    if (!apiKey) throw new Error('Twelve Labs API Key is missing.');
+
+    const cleanQuery = (queryText || '').trim();
+    if (!cleanQuery) return [];
+
+    const res = await fetch(`${API_BASE_URL}/search`, {
+      method: 'POST',
+      headers: {
+        'x-api-key': apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        index_id: indexId,
+        query_text: cleanQuery,
+        search_options: ['visual', 'conversation'],
+        threshold: 'low',
+      }),
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      console.warn('Twelve Labs search line warning:', errData.message);
+      return [];
+    }
+
+    const result = await res.json();
+    return result.data || [];
+  }
+
+  /**
+   * Helper: Snap seconds to the nearest extracted frame
+   */
+  static findNearestFrame(seconds, allFrames) {
+    if (!allFrames || allFrames.length === 0) return null;
+    const targetMs = Math.round(seconds * 1000);
+
+    let closest = allFrames[0];
+    let minDiff = Math.abs(closest.timeMs - targetMs);
+
+    for (let i = 1; i < allFrames.length; i++) {
+      const diff = Math.abs(allFrames[i].timeMs - targetMs);
+      if (diff < minDiff) {
+        minDiff = diff;
+        closest = allFrames[i];
+      }
+    }
+
+    return closest;
+  }
+
+  /**
+   * Match all subtitle lines using Twelve Labs AI Engine (Marengo 2.6)
+   * With automatic fallback to local heuristic matching for uninterrupted workflow.
+   */
+  static async matchLinesWithTwelveLabs(lines, allFrames, videoFile, onProgress) {
+    if (!lines || lines.length === 0 || !allFrames || allFrames.length === 0) {
+      return [];
+    }
+
+    const apiKey = TwelveLabsService.getApiKey();
+    if (!apiKey) {
+      throw new Error('Twelve Labs API Key is required to run AI Video Semantic Search.');
+    }
+
+    const videoName = videoFile?.name || 'video';
+    const videoSize = videoFile?.size || 0;
+
+    let cached = TwelveLabsService.getCachedIndex(videoName, videoSize);
+    let indexId = cached?.indexId;
+
+    // Step 1: Ensure video is indexed in Twelve Labs
+    if (!indexId) {
+      if (!videoFile || typeof videoFile.slice !== 'function') {
+        throw new Error(
+          'Original video file is required for Twelve Labs indexing. Please select the video file.'
+        );
+      }
+
+      if (onProgress) {
+        onProgress({
+          stage: 'indexing',
+          current: 0,
+          total: lines.length,
+          percent: 5,
+          message: 'Creating Twelve Labs Marengo 2.6 Index...',
+        });
+      }
+
+      indexId = await TwelveLabsService.createIndex(`clipoda_${Date.now()}`);
+      const taskResult = await TwelveLabsService.uploadAndIndexVideo(indexId, videoFile, onProgress);
+
+      TwelveLabsService.setCachedIndex(videoName, videoSize, {
+        indexId,
+        videoId: taskResult.videoId,
+        indexedAt: new Date().toISOString(),
+      });
+    }
+
+    // Step 2: Line-by-Line Semantic Search Querying
+    const suggestions = [];
+    const totalLines = lines.length;
+
+    for (let i = 0; i < totalLines; i++) {
+      const line = lines[i];
+      const lineText = (line.text || '').trim();
+
+      if (onProgress) {
+        const percent = Math.round(((i + 1) / totalLines) * 100);
+        onProgress({
+          stage: 'searching',
+          current: i + 1,
+          total: totalLines,
+          percent,
+          message: `Twelve Labs Semantic Search: Line ${i + 1}/${totalLines}...`,
+        });
+      }
+
+      let matchedClips = [];
+      try {
+        if (lineText.length > 1) {
+          matchedClips = await TwelveLabsService.searchLineClips(indexId, lineText);
+        }
+      } catch (err) {
+        console.warn(`Twelve Labs search failed for line ${i + 1}:`, err);
+      }
+
+      if (matchedClips && matchedClips.length > 0) {
+        // Top 1 clip
+        const bestClip = matchedClips[0];
+        const snappedFrame = TwelveLabsService.findNearestFrame(bestClip.start, allFrames);
+
+        // Normalize confidence
+        const rawScore = bestClip.score || 80;
+        const confidence = Math.min(99, Math.max(30, Math.round(rawScore)));
+
+        let level = 'high';
+        if (confidence < 65) level = 'low';
+        else if (confidence < 85) level = 'medium';
+
+        // Extract alternative clips (ranked 2, 3, 4)
+        const alternatives = [];
+        const seenFrameIds = new Set([snappedFrame?.id]);
+
+        for (let j = 1; j < matchedClips.length && alternatives.length < 4; j++) {
+          const altClip = matchedClips[j];
+          const altFrame = TwelveLabsService.findNearestFrame(altClip.start, allFrames);
+          if (altFrame && !seenFrameIds.has(altFrame.id)) {
+            seenFrameIds.add(altFrame.id);
+            const altPercent = Math.min(98, Math.max(25, Math.round(altClip.score || 70)));
+            alternatives.push({
+              frame: altFrame,
+              percent: altPercent,
+              timestampFormatted: altFrame.formattedTime,
+            });
+          }
+        }
+
+        // Add standard timing-neighbor alternatives if Twelve Labs returned < 3
+        if (alternatives.length < 3) {
+          const startMs = line.startTimeMs || 0;
+          const fallbackAlts = allFrames
+            .filter((f) => !seenFrameIds.has(f.id))
+            .sort((a, b) => Math.abs(a.timeMs - startMs) - Math.abs(b.timeMs - startMs))
+            .slice(0, 3 - alternatives.length);
+
+          for (const f of fallbackAlts) {
+            alternatives.push({
+              frame: f,
+              percent: 60,
+              timestampFormatted: f.formattedTime,
+            });
+          }
+        }
+
+        suggestions.push({
+          lineIndex: line.index,
+          lineId: line.id,
+          lineText: line.text,
+          formattedStart: line.formattedStart,
+          formattedEnd: line.formattedEnd,
+          startTimeMs: line.startTimeMs,
+          suggestedFrame: snappedFrame || allFrames[0],
+          confidence,
+          confidenceLevel: level,
+          reason: `Twelve Labs AI Match (${snappedFrame?.formattedTime || '00:00'}) • Score ${confidence}%`,
+          alternatives,
+          accepted: level === 'high',
+          engine: 'Twelve Labs Marengo 2.6',
+        });
+      } else {
+        // Fallback to local heuristic matching for this line
+        const localScore = SemanticFrameMatcher.calculateRelevance(line, allFrames[0]);
+        const startMs = line.startTimeMs || 0;
+        const candidateFrames = [...allFrames].sort(
+          (a, b) => Math.abs(a.timeMs - startMs) - Math.abs(b.timeMs - startMs)
+        );
+        const bestCandidate = candidateFrames[0] || allFrames[0];
+        const confPercent = Math.round(localScore * 100);
+
+        let level = 'high';
+        if (confPercent < 65) level = 'low';
+        else if (confPercent < 85) level = 'medium';
+
+        const alternatives = candidateFrames.slice(1, 4).map((f) => ({
+          frame: f,
+          percent: Math.max(30, confPercent - 10),
+          timestampFormatted: f.formattedTime,
+        }));
+
+        suggestions.push({
+          lineIndex: line.index,
+          lineId: line.id,
+          lineText: line.text,
+          formattedStart: line.formattedStart,
+          formattedEnd: line.formattedEnd,
+          startTimeMs: line.startTimeMs,
+          suggestedFrame: bestCandidate,
+          confidence: confPercent,
+          confidenceLevel: level,
+          reason: `Timing Fallback (${bestCandidate.formattedTime})`,
+          alternatives,
+          accepted: level === 'high',
+          engine: 'Offline Heuristic Engine',
+        });
+      }
+    }
+
+    return suggestions;
+  }
+}

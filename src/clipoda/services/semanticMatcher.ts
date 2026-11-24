@@ -13,6 +13,7 @@ export interface SemanticMatchSuggestion {
   reason: string;
   alternatives: { frame: ClipodaFrame; percent: number }[];
   accepted: boolean;
+  engine?: string;
 }
 
 export class SemanticFrameMatcher {
@@ -72,7 +73,8 @@ export class SemanticFrameMatcher {
    */
   static matchLinesToFrames(
     lines: SubtitleLine[],
-    allFrames: ClipodaFrame[]
+    allFrames: ClipodaFrame[],
+    onProgress?: (progress: { current: number; total: number; percent: number }) => void
   ): SemanticMatchSuggestion[] {
     if (!lines || lines.length === 0 || !allFrames || allFrames.length === 0) {
       return [];
@@ -151,7 +153,16 @@ export class SemanticFrameMatcher {
         reason,
         alternatives,
         accepted: level === 'high',
+        engine: 'Offline Heuristic Engine',
       });
+
+      if (onProgress) {
+        onProgress({
+          current: i + 1,
+          total: totalLines,
+          percent: Math.round(((i + 1) / totalLines) * 100),
+        });
+      }
     }
 
     return suggestions;

@@ -22,9 +22,12 @@ import {
 import { ClipodaViewer } from '../components/ClipodaViewer';
 import { PasteSubtitlesModal } from '../components/PasteSubtitlesModal';
 import { SemanticReviewModal } from '../components/SemanticReviewModal';
+import { TwelveLabsSettingsModal } from '../components/TwelveLabsSettingsModal';
+import { AutoMatchChoiceModal } from '../components/AutoMatchChoiceModal';
 import { VideoFrameExtractor } from '../services/clipodaService';
 import { ProjectStorageService, SavedProjectSummary } from '../services/projectStorage';
 import { SemanticFrameMatcher, SemanticMatchSuggestion } from '../services/semanticMatcher';
+import { TwelveLabsService } from '../services/twelveLabsService';
 import { ClipodaFrame, ClipodaProject, SubtitleLine } from '../types';
 
 export interface ClipodaToolProps {
@@ -72,6 +75,8 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors, onProje
   const [isMatching, setIsMatching] = useState<boolean>(false);
   const [semanticSuggestions, setSemanticSuggestions] = useState<SemanticMatchSuggestion[]>([]);
   const [reviewModalVisible, setReviewModalVisible] = useState<boolean>(false);
+  const [twelveLabsModalVisible, setTwelveLabsModalVisible] = useState<boolean>(false);
+  const [choiceModalVisible, setChoiceModalVisible] = useState<boolean>(false);
 
   // Saved projects state
   const [savedProjects, setSavedProjects] = useState<SavedProjectSummary[]>([]);
@@ -307,13 +312,49 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors, onProje
     );
   };
 
-  // Start AI Semantic Auto-Match
+  // Start AI Semantic Auto-Match - Open Choice Modal
   const handleStartAutoMatch = () => {
     if (!project || !project.lines.length || !project.allFrames.length) {
       Alert.alert('Notice', 'Please load video screenshots and subtitle lines first.');
       return;
     }
+    setChoiceModalVisible(true);
+  };
 
+  // Run Twelve Labs Multimodal AI Matching
+  const handleRunTwelveLabsMatch = async () => {
+    if (!project) return;
+    setChoiceModalVisible(false);
+
+    const apiKey = await TwelveLabsService.getApiKey();
+    if (!apiKey) {
+      setTwelveLabsModalVisible(true);
+      return;
+    }
+
+    setIsMatching(true);
+    try {
+      const suggestions = await TwelveLabsService.matchLinesWithTwelveLabs(
+        project.lines,
+        project.allFrames,
+        project.videoName
+      );
+      setSemanticSuggestions(suggestions);
+      setReviewModalVisible(true);
+    } catch (err: any) {
+      Alert.alert(
+        'Twelve Labs AI Note',
+        err.message || 'Twelve Labs matching failed. You can also run Offline Smart Match.'
+      );
+    } finally {
+      setIsMatching(false);
+    }
+  };
+
+  // Run Offline Fast Match
+  const handleRunOfflineMatch = () => {
+    if (!project) return;
+    setChoiceModalVisible(false);
     setIsMatching(true);
     try {
       const suggestions = SemanticFrameMatcher.matchLinesToFrames(
@@ -1109,6 +1150,26 @@ export const ClipodaTool: React.FC<ClipodaToolProps> = ({ theme, colors, onProje
         suggestions={semanticSuggestions}
         onApplyMatches={handleApplySemanticMatches}
         colors={colors}
+      />
+
+      {/* Twelve Labs Settings Modal */}
+      <TwelveLabsSettingsModal
+        visible={twelveLabsModalVisible}
+        onClose={() => setTwelveLabsModalVisible(false)}
+        colors={colors}
+      />
+
+      {/* Auto Match Engine Choice Modal */}
+      <AutoMatchChoiceModal
+        visible={choiceModalVisible}
+        onClose={() => setChoiceModalVisible(false)}
+        colors={colors}
+        onSelectTwelveLabs={handleRunTwelveLabsMatch}
+        onSelectOffline={handleRunOfflineMatch}
+        onOpenSettings={() => {
+          setChoiceModalVisible(false);
+          setTwelveLabsModalVisible(true);
+        }}
       />
     </SafeAreaView>
   );
