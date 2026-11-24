@@ -64,7 +64,11 @@ ipcMain.handle('dialog:openVideo', async () => {
   if (!result.canceled && result.filePaths.length > 0) {
     const filePath = result.filePaths[0];
     const name = path.basename(filePath);
-    return { filePath, name, fileUrl: `file://${filePath}` };
+    let size = 0;
+    try {
+      size = fs.statSync(filePath).size;
+    } catch {}
+    return { filePath, name, fileUrl: `file://${filePath}`, size };
   }
   return null;
 });
@@ -106,3 +110,37 @@ ipcMain.handle('fs:writeFile', async (event, filePath, bufferBase64) => {
     return { success: false, error: err.message };
   }
 });
+
+// Twelve Labs direct file upload via Node.js
+ipcMain.handle('twelvelabs:uploadVideo', async (event, { apiKey, indexId, filePath }) => {
+  try {
+    if (!fs.existsSync(filePath)) {
+      return { success: false, error: 'Video file does not exist on disk: ' + filePath };
+    }
+    const blob = await fs.openAsBlob(filePath);
+    const fileName = path.basename(filePath);
+
+    const formData = new FormData();
+    formData.append('index_id', indexId);
+    formData.append('video_file', blob, fileName);
+
+    const res = await fetch('https://api.twelvelabs.io/v1.3/tasks', {
+      method: 'POST',
+      headers: {
+        'x-api-key': apiKey,
+      },
+      body: formData,
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      return { success: false, error: errData.message || `Twelve Labs upload failed: HTTP ${res.status}` };
+    }
+
+    const taskData = await res.json();
+    return { success: true, taskId: taskData._id };
+  } catch (err) {
+    return { success: false, error: err.message || 'Twelve Labs upload error' };
+  }
+});
+

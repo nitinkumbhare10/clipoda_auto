@@ -196,7 +196,7 @@ export default function App() {
     setChoiceModalOpen(true);
   };
 
-  // Run Twelve Labs Multimodal AI Matching (Marengo 2.6)
+  // Run Twelve Labs Multimodal AI Matching (Marengo 3.0)
   const handleRunTwelveLabsMatch = async () => {
     setChoiceModalOpen(false);
     if (!TwelveLabsService.hasApiKey()) {
@@ -204,14 +204,30 @@ export default function App() {
       return;
     }
 
+    let activeVideo = videoFile;
+    const isVideoValid = (v) => v && (v.filePath || typeof v.slice === 'function' || v instanceof Blob);
+
+    if (!isVideoValid(activeVideo) && window.electronAPI?.openVideoDialog) {
+      activeVideo = await window.electronAPI.openVideoDialog();
+      if (activeVideo) {
+        setVideoFile(activeVideo);
+        setVideoName(activeVideo.name || 'video.mp4');
+      }
+    }
+
+    if (!isVideoValid(activeVideo)) {
+      alert('Original video file is required for Twelve Labs indexing. Please select the video file.');
+      return;
+    }
+
     setIsMatching(true);
-    setMatchProgress({ percent: 5, message: 'Connecting to Twelve Labs AI (Marengo 2.6)...' });
+    setMatchProgress({ percent: 5, message: 'Connecting to Twelve Labs AI (Marengo 3.0)...' });
 
     try {
       const suggestions = await TwelveLabsService.matchLinesWithTwelveLabs(
         project.lines,
         project.allFrames,
-        videoFile,
+        activeVideo,
         (prog) => {
           setMatchProgress(prog);
         }
@@ -229,6 +245,7 @@ export default function App() {
       setMatchProgress(null);
     }
   };
+
 
   // Run Offline Fast Match (Temporal + Luma Variance)
   const handleRunOfflineMatch = async () => {

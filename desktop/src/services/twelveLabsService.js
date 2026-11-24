@@ -156,25 +156,36 @@ export class TwelveLabsService {
       onProgress({ status: 'uploading', message: 'Uploading video to Twelve Labs...', percent: 10 });
     }
 
-    const formData = new FormData();
-    formData.append('index_id', indexId);
-    formData.append('file', videoFile);
+    let taskId = null;
 
-    const res = await fetch(`${API_BASE_URL}/tasks`, {
-      method: 'POST',
-      headers: {
-        'x-api-key': apiKey,
-      },
-      body: formData,
-    });
+    // Direct stream upload via Electron Node.js IPC if available
+    if (window.electronAPI?.uploadVideoToTwelveLabs && videoFile?.filePath) {
+      const uploadRes = await window.electronAPI.uploadVideoToTwelveLabs(apiKey, indexId, videoFile.filePath);
+      if (!uploadRes.success) {
+        throw new Error(uploadRes.error || 'Failed to upload video from desktop.');
+      }
+      taskId = uploadRes.taskId;
+    } else {
+      const formData = new FormData();
+      formData.append('index_id', indexId);
+      formData.append('video_file', videoFile, videoFile?.name || 'video.mp4');
 
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.message || `Video upload failed: HTTP ${res.status}`);
+      const res = await fetch(`${API_BASE_URL}/tasks`, {
+        method: 'POST',
+        headers: {
+          'x-api-key': apiKey,
+        },
+        body: formData,
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.message || `Video upload failed: HTTP ${res.status}`);
+      }
+
+      const taskData = await res.json();
+      taskId = taskData._id;
     }
-
-    const taskData = await res.json();
-    const taskId = taskData._id;
 
     // Poll until ready
     return TwelveLabsService.pollIndexingTask(taskId, onProgress);
@@ -246,18 +257,18 @@ export class TwelveLabsService {
     const cleanQuery = (queryText || '').trim();
     if (!cleanQuery) return [];
 
+    const formData = new FormData();
+    formData.append('index_id', indexId);
+    formData.append('query_text', cleanQuery);
+    formData.append('search_options', 'visual');
+    formData.append('search_options', 'audio');
+
     const res = await fetch(`${API_BASE_URL}/search`, {
       method: 'POST',
       headers: {
         'x-api-key': apiKey,
-        'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        index_id: indexId,
-        query_text: cleanQuery,
-        search_options: ['visual', 'conversation'],
-        threshold: 'low',
-      }),
+      body: formData,
     });
 
     if (!res.ok) {
@@ -269,6 +280,7 @@ export class TwelveLabsService {
     const result = await res.json();
     return result.data || [];
   }
+
 
   /**
    * Helper: Snap seconds to the nearest extracted frame
@@ -313,7 +325,13 @@ export class TwelveLabsService {
 
     // Step 1: Ensure video is indexed in Twelve Labs
     if (!indexId) {
-      if (!videoFile || typeof videoFile.slice !== 'function') {
+      const hasValidVideo = videoFile && (
+        videoFile.filePath ||
+        typeof videoFile.slice === 'function' ||
+        videoFile instanceof Blob
+      );
+
+      if (!hasValidVideo) {
         throw new Error(
           'Original video file is required for Twelve Labs indexing. Please select the video file.'
         );
@@ -325,9 +343,10 @@ export class TwelveLabsService {
           current: 0,
           total: lines.length,
           percent: 5,
-          message: 'Creating Twelve Labs Marengo 2.6 Index...',
+          message: 'Creating Twelve Labs Marengo 3.0 Index...',
         });
       }
+
 
       indexId = await TwelveLabsService.createIndex(`clipoda_${Date.now()}`);
       const taskResult = await TwelveLabsService.uploadAndIndexVideo(indexId, videoFile, onProgress);
