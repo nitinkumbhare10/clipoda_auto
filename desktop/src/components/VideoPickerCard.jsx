@@ -1,7 +1,23 @@
 import React, { useRef } from 'react';
-import { Video, FileText, Clipboard, Zap, Plus, Minus, Sparkles, CheckCircle2, Loader2 } from 'lucide-react';
+import {
+  Video,
+  FileText,
+  Clipboard,
+  Zap,
+  Plus,
+  Minus,
+  Sparkles,
+  CheckCircle2,
+  Loader2,
+  Scissors,
+  Image as ImageIcon,
+  Film,
+  Play,
+} from 'lucide-react';
 
 export function VideoPickerCard({
+  appMode = 'screenshots',
+  onChangeAppMode,
   videoFile,
   videoName,
   onSelectVideo,
@@ -14,6 +30,7 @@ export function VideoPickerCard({
   isProcessing,
   processProgress,
   onStartExtract,
+  onStartVideoClipper,
 }) {
   const videoInputRef = useRef(null);
   const subtitleInputRef = useRef(null);
@@ -100,6 +117,37 @@ export function VideoPickerCard({
         style={{ display: 'none' }}
       />
 
+      {/* Mode Switcher Tabs */}
+      <div className="mode-switcher-container">
+        <button
+          type="button"
+          className={`mode-switcher-tab ${appMode === 'screenshots' ? 'tab-active' : ''}`}
+          onClick={() => onChangeAppMode && onChangeAppMode('screenshots')}
+        >
+          <div className="tab-icon-box">
+            <ImageIcon size={18} />
+          </div>
+          <div className="tab-text-box">
+            <span className="tab-title">1. Screenshots Mode</span>
+            <span className="tab-desc">Extract frames & lock photos</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          className={`mode-switcher-tab ${appMode === 'video_clips' ? 'tab-active' : ''}`}
+          onClick={() => onChangeAppMode && onChangeAppMode('video_clips')}
+        >
+          <div className="tab-icon-box tab-icon-purple">
+            <Scissors size={18} />
+          </div>
+          <div className="tab-text-box">
+            <span className="tab-title">2. Movie Video Clipper</span>
+            <span className="tab-desc">Cut & trim video clips directly</span>
+          </div>
+        </button>
+      </div>
+
       {/* 1. Video Selection */}
       <div
         className={`minimal-picker ${videoFile ? 'picker-selected' : ''}`}
@@ -107,7 +155,11 @@ export function VideoPickerCard({
       >
         <Video size={20} className="picker-icon" />
         <span className="picker-text">
-          {videoFile ? videoName : 'Select or Drop Video (MP4, MKV, WebM, MOV)'}
+          {videoFile
+            ? videoName
+            : appMode === 'video_clips'
+            ? 'Select or Drop Movie / Video (MP4, MKV, WebM, MOV)'
+            : 'Select or Drop Video (MP4, MKV, WebM, MOV)'}
         </span>
         {videoFile && <CheckCircle2 size={18} className="check-icon" />}
       </div>
@@ -121,7 +173,10 @@ export function VideoPickerCard({
         >
           <FileText size={20} className="picker-icon" />
           <span className="picker-text">
-            {subtitleFileName || (subtitleContent ? 'Subtitles / Script Loaded' : 'Select or Drop Subtitles (.srt, .vtt, .txt)')}
+            {subtitleFileName ||
+              (subtitleContent
+                ? 'Subtitles / Script Loaded'
+                : 'Select or Drop Subtitles (.srt, .vtt, .txt)')}
           </span>
           {subtitleContent && <CheckCircle2 size={18} className="check-icon" />}
         </div>
@@ -136,82 +191,111 @@ export function VideoPickerCard({
         </button>
       </div>
 
-      {/* 3. Rate Stepper (1 to 5 shots/sec) */}
-      <div className="stepper-container">
-        <div className="stepper-label-row">
-          <Zap size={18} className="stepper-icon" />
-          <span className="stepper-label">Rate</span>
-        </div>
+      {/* Mode-Specific Options */}
+      {appMode === 'screenshots' ? (
+        <>
+          {/* Rate Stepper (1 to 5 shots/sec) */}
+          <div className="stepper-container">
+            <div className="stepper-label-row">
+              <Zap size={18} className="stepper-icon" />
+              <span className="stepper-label">Rate</span>
+            </div>
 
-        <div className="stepper-controls">
-          <button
-            type="button"
-            className="step-btn"
-            disabled={fps <= 1}
-            onClick={() => onChangeFps(Math.max(1, fps - 1))}
-          >
-            <Minus size={16} />
-          </button>
+            <div className="stepper-controls">
+              <button
+                type="button"
+                className="step-btn"
+                disabled={fps <= 1}
+                onClick={() => onChangeFps(Math.max(1, fps - 1))}
+              >
+                <Minus size={16} />
+              </button>
 
-          <div className="step-value-badge">
-            <span className="step-value-number">{fps}</span>
-            <span className="step-value-unit">/ s</span>
+              <div className="step-value-badge">
+                <span className="step-value-number">{fps}</span>
+                <span className="step-value-unit">/ s</span>
+              </div>
+
+              <button
+                type="button"
+                className="step-btn"
+                disabled={fps >= 5}
+                onClick={() => onChangeFps(Math.min(5, fps + 1))}
+              >
+                <Plus size={16} />
+              </button>
+            </div>
           </div>
 
+          {/* Live Progress Box during extraction */}
+          {isProcessing && processProgress && (
+            <div className="progress-box">
+              <Loader2 size={20} className="spin progress-spinner" />
+              <div className="progress-info">
+                <div className="progress-header">
+                  <span className="progress-text">Extracting screenshots ({processProgress.percent}%)</span>
+                  <span className="progress-counter">
+                    {processProgress.currentShot ? `Shot ${processProgress.currentShot} of ${processProgress.totalShots}` : ''}
+                  </span>
+                </div>
+                <div className="progress-bar-track">
+                  <div
+                    className="progress-bar-fill"
+                    style={{ width: `${processProgress.percent}%` }}
+                  />
+                </div>
+                <span className="progress-subtext">
+                  Processing line {processProgress.currentLine} of {processProgress.totalLines}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Action Button: Extract Screenshots */}
           <button
             type="button"
-            className="step-btn"
-            disabled={fps >= 5}
-            onClick={() => onChangeFps(Math.min(5, fps + 1))}
+            className="start-btn"
+            disabled={!isReady}
+            onClick={onStartExtract}
           >
-            <Plus size={16} />
+            {isProcessing ? (
+              <>
+                <Loader2 size={18} className="spin" />
+                <span>Extracting...</span>
+              </>
+            ) : (
+              <>
+                <Sparkles size={18} />
+                <span>Extract Screenshots</span>
+              </>
+            )}
           </button>
-        </div>
-      </div>
-
-      {/* Live Progress Box during extraction */}
-      {isProcessing && processProgress && (
-        <div className="progress-box">
-          <Loader2 size={20} className="spin progress-spinner" />
-          <div className="progress-info">
-            <div className="progress-header">
-              <span className="progress-text">Extracting screenshots ({processProgress.percent}%)</span>
-              <span className="progress-counter">
-                {processProgress.currentShot ? `Shot ${processProgress.currentShot} of ${processProgress.totalShots}` : ''}
-              </span>
+        </>
+      ) : (
+        <>
+          {/* Video Clipper Info */}
+          <div className="clipper-info-box">
+            <div className="clipper-info-header">
+              <Film size={16} color="#c084fc" />
+              <span>Full Movie Video Clipper</span>
             </div>
-            <div className="progress-bar-track">
-              <div
-                className="progress-bar-fill"
-                style={{ width: `${processProgress.percent}%` }}
-              />
-            </div>
-            <span className="progress-subtext">
-              Processing line {processProgress.currentLine} of {processProgress.totalLines}
-            </span>
+            <p className="clipper-info-text">
+              Directly trim and crop video segments from your movie for each dialogue line. No frame extraction waiting time!
+            </p>
           </div>
-        </div>
+
+          {/* Action Button: Open Video Clipper */}
+          <button
+            type="button"
+            className="start-btn start-btn-purple"
+            disabled={!isReady}
+            onClick={onStartVideoClipper}
+          >
+            <Scissors size={18} />
+            <span>Open Movie Video Clipper</span>
+          </button>
+        </>
       )}
-
-      {/* Action Button: Extract */}
-      <button
-        type="button"
-        className="start-btn"
-        disabled={!isReady}
-        onClick={onStartExtract}
-      >
-        {isProcessing ? (
-          <>
-            <Loader2 size={18} className="spin" />
-            <span>Extracting...</span>
-          </>
-        ) : (
-          <>
-            <Sparkles size={18} />
-            <span>Extract</span>
-          </>
-        )}
-      </button>
     </div>
   );
 }

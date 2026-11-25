@@ -31,7 +31,11 @@ export class DesktopProjectStorageService {
     if (!project || !project.id) return;
     const db = await openDB();
 
-    const boundCount = project.lines.filter((l) => !!l.boundFrame?.uri).length;
+    const isVideoClips = project.type === 'video_clips';
+    const boundCount = isVideoClips
+      ? (project.lines || []).filter((l) => !!l.boundClip).length
+      : (project.lines || []).filter((l) => !!l.boundFrame?.uri).length;
+
     let previewUri = '';
     const firstBound = project.lines.find((l) => !!l.boundFrame?.uri);
     if (firstBound && firstBound.boundFrame?.uri) {
@@ -42,6 +46,7 @@ export class DesktopProjectStorageService {
 
     const projectToStore = {
       ...project,
+      type: project.type || 'screenshots',
       savedAt: Date.now(),
       boundCount,
       previewUri,
@@ -71,6 +76,7 @@ export class DesktopProjectStorageService {
         const list = req.result || [];
         const summaries = list.map((p) => ({
           id: p.id,
+          type: p.type || 'screenshots',
           videoName: p.videoName || 'Untitled Video',
           subtitleFileName: p.subtitleFileName || '',
           totalLines: p.totalLines || (p.lines ? p.lines.length : 0),

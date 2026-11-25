@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, Lock, CheckCircle2, Image as ImageIcon, X } from 'lucide-react';
+import { Search, Lock, CheckCircle2, Image as ImageIcon, Film, Scissors, X } from 'lucide-react';
 
 export function SubtitleLinesList({
   lines,
@@ -7,6 +7,7 @@ export function SubtitleLinesList({
   onSelectLine,
   searchQuery,
   onChangeSearch,
+  projectType = 'screenshots',
 }) {
   const filteredLines = React.useMemo(() => {
     if (!searchQuery.trim()) return lines;
@@ -16,7 +17,7 @@ export function SubtitleLinesList({
     );
   }, [lines, searchQuery]);
 
-  const boundCount = lines.filter((l) => !!l.boundFrame?.uri).length;
+  const boundCount = lines.filter((l) => !!l.boundFrame?.uri || !!l.boundClip).length;
 
   return (
     <div className="list-section">
@@ -52,7 +53,9 @@ export function SubtitleLinesList({
       <div className="lines-scroll-list">
         {filteredLines.map((item) => {
           const isSelected = activeLineIndex === item.index;
-          const isBound = !!item.boundFrame?.uri;
+          const hasFrame = !!item.boundFrame?.uri;
+          const hasClip = !!item.boundClip;
+          const isBound = hasFrame || hasClip;
 
           return (
             <div
@@ -60,22 +63,43 @@ export function SubtitleLinesList({
               className={`line-card-item ${isSelected ? 'line-card-selected' : ''}`}
               onClick={() => onSelectLine(item.index)}
             >
-              {/* Thumbnail of bound frame */}
+              {/* Thumbnail of bound frame or Clip Icon */}
               <div className="line-card-thumb-wrap">
-                {isBound ? (
+                {hasFrame ? (
                   <img
                     src={item.boundFrame.uri}
                     alt={`Line ${item.index + 1}`}
                     className="line-card-thumb-img"
                   />
+                ) : hasClip ? (
+                  <div
+                    className="line-card-thumb-empty"
+                    style={{
+                      background: 'rgba(168, 85, 247, 0.15)',
+                      color: '#c084fc',
+                      borderColor: 'rgba(168, 85, 247, 0.3)',
+                    }}
+                  >
+                    <Film size={20} />
+                  </div>
                 ) : (
                   <div className="line-card-thumb-empty">
                     <ImageIcon size={18} />
                   </div>
                 )}
-                {isBound && (
+
+                {hasFrame && (
                   <div className="line-card-thumb-badge">
                     <span>{item.index + 1}</span>
+                  </div>
+                )}
+
+                {hasClip && (
+                  <div
+                    className="line-card-thumb-badge"
+                    style={{ background: '#a855f7' }}
+                  >
+                    <span>{item.boundClip.durationSec}s</span>
                   </div>
                 )}
               </div>
@@ -87,7 +111,19 @@ export function SubtitleLinesList({
                     Line {item.index + 1}
                   </span>
 
-                  {isBound ? (
+                  {hasClip ? (
+                    <span
+                      className="line-bound-pill"
+                      style={{
+                        background: 'rgba(168, 85, 247, 0.2)',
+                        color: '#c084fc',
+                        borderColor: 'rgba(168, 85, 247, 0.4)',
+                      }}
+                    >
+                      <CheckCircle2 size={12} />
+                      Clip {item.boundClip.durationSec}s [{item.boundClip.formattedStart}]
+                    </span>
+                  ) : hasFrame ? (
                     <span className="line-bound-pill">
                       <CheckCircle2 size={12} />
                       Shot #{item.boundFrame.index + 1}

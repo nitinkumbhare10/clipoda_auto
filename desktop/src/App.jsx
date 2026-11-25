@@ -3,18 +3,23 @@ import { Header } from './components/Header';
 import { VideoPickerCard } from './components/VideoPickerCard';
 import { PasteSubtitlesModal } from './components/PasteSubtitlesModal';
 import { ClipodaViewer } from './components/ClipodaViewer';
+import { ClipodaVideoClipper } from './components/ClipodaVideoClipper';
 import { SubtitleLinesList } from './components/SubtitleLinesList';
 import { VideoFrameExtractor } from './services/frameExtractor';
+import { SubtitleParser } from './services/subtitleParser';
 import { DesktopProjectStorageService } from './services/projectStorage';
 import { SemanticFrameMatcher } from './services/semanticMatcher';
 import { TwelveLabsService } from './services/twelveLabsService';
 import { SemanticReviewModal } from './components/SemanticReviewModal';
 import { TwelveLabsSettingsModal } from './components/TwelveLabsSettingsModal';
 import { AutoMatchChoiceModal } from './components/AutoMatchChoiceModal';
-import { FolderOpen, Play, Trash2, CheckCircle2, Bookmark, Film, Sparkles } from 'lucide-react';
+import { FolderOpen, Play, Trash2, CheckCircle2, Bookmark, Film, Sparkles, Scissors } from 'lucide-react';
 
 export default function App() {
   const theme = 'dark';
+
+  // App mode: 'screenshots' | 'video_clips'
+  const [appMode, setAppMode] = useState('screenshots');
 
   // Video state
   const [videoFile, setVideoFile] = useState(null);
@@ -31,6 +36,10 @@ export default function App() {
   // Processing state
   const [isProcessing, setIsProcessing] = useState(false);
   const [processProgress, setProcessProgress] = useState(null);
+
+  // Video clips export state
+  const [isExportingClips, setIsExportingClips] = useState(false);
+  const [exportClipsProgress, setExportClipsProgress] = useState('');
 
   // Project state
   const [project, setProject] = useState(null);
@@ -101,6 +110,7 @@ export default function App() {
           setProcessProgress(progress);
         }
       );
+      newProj.type = 'screenshots';
       newProj.subtitleFileName = subtitleFileName;
       setProject(newProj);
       setActiveLineIndex(0);
@@ -114,6 +124,167 @@ export default function App() {
     } finally {
       setIsProcessing(false);
       setProcessProgress(null);
+    }
+  };
+
+  // Start Movie Video Clipper Mode (Direct Movie Trimming without extraction delay)
+  const handleStartVideoClipper = () => {
+    if (!videoFile) {
+      alert('Please select a movie or video file.');
+      return;
+    }
+    if (!subtitleContent.trim()) {
+      alert('Please select or paste subtitles/script.');
+      return;
+    }
+
+    const parsedLines = SubtitleParser.parse(subtitleContent);
+    if (!parsedLines || parsedLines.length === 0) {
+      alert('Could not parse any subtitle lines. Please check your subtitle content.');
+      return;
+    }
+
+    const newProj = {
+      id: `clipper_${Date.now()}`,
+      type: 'video_clips',
+      videoName,
+      videoFile,
+      subtitleFileName: subtitleFileName || 'Script',
+      lines: parsedLines,
+      allFrames: [],
+      createdAt: Date.now(),
+    };
+
+    setProject(newProj);
+    setActiveLineIndex(0);
+
+    DesktopProjectStorageService.saveProject(newProj)
+      .then(() => refreshSavedProjects())
+      .catch((err) => console.warn('Failed to auto-save clipper project:', err));
+  };
+
+  const handleBindClipToLine = (lineIndex, boundClip) => {
+    if (!project) return;
+    const updatedLines = [...project.lines];
+    if (updatedLines[lineIndex]) {
+      updatedLines[lineIndex] = {
+        ...updatedLines[lineIndex],
+        boundClip,
+      };
+    }
+    const updatedProj = {
+      ...project,
+      lines: updatedLines,
+    };
+    setProject(updatedProj);
+
+    DesktopProjectStorageService.saveProject(updatedProj)
+      .then(() => refreshSavedProjects())
+      .catch((err) => console.warn('Auto-save error:', err));
+  };
+
+  const handleAutoTrimAllLines = () => {
+    if (!project || !project.lines.length) return;
+
+    const formatSec = (secs) => {
+      const m = Math.floor(secs / 60);
+      const s = Math.floor(secs % 60);
+      const frac = Math.floor((secs % 1) * 10);
+      const pad = (n) => n.toString().padStart(2, '0');
+      return `${pad(m)}:${pad(s)}.${frac}`;
+    };
+
+    const updatedLines = project.lines.map((l) => {
+      const startSec = Math.max(0, (l.startTimeMs || 0) / 1000);
+      const endSec = Math.max(
+        startSec + 0.5,
+        (l.endTimeMs || (l.startTimeMs || 0) + 2500) / 1000
+      );
+
+      return {
+        ...l,
+        boundClip: {
+          startSec: Number(startSec.toFixed(2)),
+          endSec: Number(endSec.toFixed(2)),
+          formattedStart: formatSec(startSec),
+          formattedEnd: formatSec(endSec),
+          durationSec: Number((endSec - startSec).toFixed(2)),
+        },
+      };
+    });
+
+    const updatedProj = {
+      ...project,
+      lines: updatedLines,
+    };
+    setProject(updatedProj);
+
+    DesktopProjectStorageService.saveProject(updatedProj)
+      .then(() => refreshSavedProjects())
+      .catch((err) => console.warn('Auto-save error:', err));
+
+    alert(`Success! Auto-trimmed and locked all ${updatedLines.length} lines to their dialogue subtitle timings.`);
+  };
+
+  const handleExportVideoClips = async () => {
+    if (!project) return;
+    const lockedLines = project.lines.filter((l) => !!l.boundClip);
+    if (lockedLines.length === 0) {
+      alert('Please lock at least one video clip to a line first.');
+      return;
+    }
+
+    if (!window.electronAPI?.selectFolderDialog) {
+      alert('Video export requires the Clipoda desktop app with FFmpeg.');
+      return;
+    }
+
+    const outputDir = await window.electronAPI.selectFolderDialog();
+    if (!outputDir) return;
+
+    setIsExportingClips(true);
+    setExportClipsProgress(`Cutting and exporting ${lockedLines.length} video clips with FFmpeg...`);
+
+    try {
+      const videoPath =
+        project.videoFile?.filePath ||
+        project.videoFile?.path ||
+        videoFile?.filePath ||
+        videoFile?.path;
+
+      if (!videoPath) {
+        throw new Error(
+          'Video file path is not accessible. Please re-select the video file from disk.'
+        );
+      }
+
+      const clipsData = lockedLines.map((l) => ({
+        index: l.index,
+        startSec: l.boundClip.startSec,
+        endSec: l.boundClip.endSec,
+        formattedStart: l.boundClip.formattedStart,
+        formattedEnd: l.boundClip.formattedEnd,
+        lineText: l.text,
+      }));
+
+      const res = await window.electronAPI.batchTrimClips({
+        videoPath,
+        outputDir,
+        clips: clipsData,
+      });
+
+      if (res && res.success) {
+        alert(
+          `Success! ${res.count} video clips exported into:\n${res.outputDir}\n\nFiles: 1.mp4, 2.mp4... + dialogue_manifest.txt.`
+        );
+      } else {
+        throw new Error(res?.error || 'Failed to export video clips.');
+      }
+    } catch (err) {
+      alert(`Export Error: ${err.message}`);
+    } finally {
+      setIsExportingClips(false);
+      setExportClipsProgress('');
     }
   };
 
@@ -312,6 +483,8 @@ export default function App() {
         {!project && (
           <>
             <VideoPickerCard
+              appMode={appMode}
+              onChangeAppMode={setAppMode}
               videoFile={videoFile}
               videoName={videoName}
               onSelectVideo={handleSelectVideo}
@@ -324,6 +497,7 @@ export default function App() {
               isProcessing={isProcessing}
               processProgress={processProgress}
               onStartExtract={handleStartExtract}
+              onStartVideoClipper={handleStartVideoClipper}
             />
 
             {/* Saved Projects Section */}
@@ -340,6 +514,7 @@ export default function App() {
                 <div className="saved-projects-list">
                   {savedProjects.map((item) => {
                     const isDone = item.totalLines > 0 && item.boundCount === item.totalLines;
+                    const isClipper = item.type === 'video_clips';
                     const dateStr = new Date(item.savedAt).toLocaleDateString(undefined, {
                       month: 'short',
                       day: 'numeric',
@@ -352,10 +527,18 @@ export default function App() {
                         <div
                           className="saved-project-thumb"
                           onClick={() => handleOpenSavedProject(item.id)}
-                          style={{ cursor: 'pointer' }}
+                          style={{
+                            cursor: 'pointer',
+                            background: isClipper ? 'rgba(168, 85, 247, 0.15)' : undefined,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
                         >
                           {item.previewUri ? (
                             <img src={item.previewUri} alt={item.videoName} />
+                          ) : isClipper ? (
+                            <Scissors size={22} color="#c084fc" />
                           ) : (
                             <Film size={22} color="#71717a" />
                           )}
@@ -366,9 +549,22 @@ export default function App() {
                             {item.videoName}
                           </div>
                           <div className="saved-project-meta">
-                            <span className={`saved-project-pill ${isDone ? 'pill-done' : 'pill-pending'}`}>
-                              {isDone ? <CheckCircle2 size={11} /> : <Bookmark size={11} />}
-                              {item.boundCount}/{item.totalLines} Locked
+                            <span
+                              className={`saved-project-pill ${
+                                isDone ? 'pill-done' : 'pill-pending'
+                              }`}
+                              style={
+                                isClipper && !isDone
+                                  ? {
+                                      background: 'rgba(168, 85, 247, 0.15)',
+                                      color: '#c084fc',
+                                      borderColor: 'rgba(168, 85, 247, 0.3)',
+                                    }
+                                  : undefined
+                              }
+                            >
+                              {isDone ? <CheckCircle2 size={11} /> : isClipper ? <Scissors size={11} /> : <Bookmark size={11} />}
+                              {item.boundCount}/{item.totalLines} {isClipper ? 'Clips' : 'Shots'}
                             </span>
                             <span className="saved-project-date">{dateStr}</span>
                           </div>
@@ -402,7 +598,32 @@ export default function App() {
         )}
 
         {/* Project Review Viewer & Subtitle Lines List (When project is loaded) */}
-        {project && (
+        {project && project.type === 'video_clips' ? (
+          <>
+            <ClipodaVideoClipper
+              project={project}
+              lines={project.lines}
+              activeLineIndex={activeLineIndex}
+              onSelectLine={setActiveLineIndex}
+              onBindClipToLine={handleBindClipToLine}
+              onAutoTrimAll={handleAutoTrimAllLines}
+              onResetProject={handleResetProject}
+              onSaveProject={handleSaveCurrentProject}
+              onExportVideoClips={handleExportVideoClips}
+              isExporting={isExportingClips}
+              exportProgress={exportClipsProgress}
+            />
+
+            <SubtitleLinesList
+              lines={project.lines}
+              activeLineIndex={activeLineIndex}
+              onSelectLine={setActiveLineIndex}
+              searchQuery={searchQuery}
+              onChangeSearch={setSearchQuery}
+              projectType="video_clips"
+            />
+          </>
+        ) : project ? (
           <>
             <ClipodaViewer
               lines={project.lines}
@@ -426,10 +647,41 @@ export default function App() {
               onSelectLine={setActiveLineIndex}
               searchQuery={searchQuery}
               onChangeSearch={setSearchQuery}
+              projectType="screenshots"
             />
           </>
-        )}
+        ) : null}
       </main>
+
+      {/* Video Clips Export Loading Modal */}
+      {isExportingClips && (
+        <div className="fullscreen-modal-overlay" style={{ zIndex: 1200 }}>
+          <div
+            className="paste-modal-content"
+            style={{
+              maxWidth: '420px',
+              textAlign: 'center',
+              padding: '28px 24px',
+              background: '#0d1117',
+              border: '1px solid #30363d',
+              borderRadius: '16px',
+            }}
+          >
+            <Loader2
+              size={36}
+              color="#c084fc"
+              className="spin"
+              style={{ margin: '0 auto 16px auto', display: 'block' }}
+            />
+            <h3 style={{ fontSize: '16px', fontWeight: '700', color: '#f0f6fc', margin: '0 0 8px 0' }}>
+              Exporting Video Clips
+            </h3>
+            <p style={{ fontSize: '13px', color: '#8b949e', margin: 0 }}>
+              {exportClipsProgress || 'Cutting movie clips with FFmpeg...'}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Semantic Auto-Match Review Modal (Human-In-The-Loop) */}
       <SemanticReviewModal

@@ -386,69 +386,120 @@ export class TwelveLabsService {
         console.warn(`Twelve Labs search failed for line ${i + 1}:`, err);
       }
 
-      if (matchedClips && matchedClips.length > 0) {
-        // Top 1 clip
-        const bestClip = matchedClips[0];
-        const snappedFrame = TwelveLabsService.findNearestFrame(bestClip.start, allFrames);
+      const lineStartSec = (line.startTimeMs || 0) / 1000;
+      const nativeFrame = TwelveLabsService.findNearestFrame(lineStartSec + 0.3, allFrames);
 
-        // Normalize confidence
-        const rawScore = bestClip.score || 80;
-        const confidence = Math.min(99, Math.max(30, Math.round(rawScore)));
+      // Re-rank Twelve Labs hits by combining semantic match score with subtitle timeline proximity
+      const scoredClips = (matchedClips || []).map((clip) => {
+        const rawScore = clip.score || 75;
+        const diffSec = Math.abs(clip.start - lineStartSec);
 
-        let level = 'high';
-        if (confidence < 65) level = 'low';
-        else if (confidence < 85) level = 'medium';
-
-        // Extract alternative clips (ranked 2, 3, 4)
-        const alternatives = [];
-        const seenFrameIds = new Set([snappedFrame?.id]);
-
-        for (let j = 1; j < matchedClips.length && alternatives.length < 4; j++) {
-          const altClip = matchedClips[j];
-          const altFrame = TwelveLabsService.findNearestFrame(altClip.start, allFrames);
-          if (altFrame && !seenFrameIds.has(altFrame.id)) {
-            seenFrameIds.add(altFrame.id);
-            const altPercent = Math.min(98, Math.max(25, Math.round(altClip.score || 70)));
-            alternatives.push({
-              frame: altFrame,
-              percent: altPercent,
-              timestampFormatted: altFrame.formattedTime,
-            });
-          }
+        // Dialogue in movies happens at the exact subtitle timestamp (±10s).
+        // Heavily reward clips close to the line, and penalize random clips 30 mins away.
+        let temporalMultiplier = 1.0;
+        if (diffSec <= 10) {
+          temporalMultiplier = 1.35; // Peak boost for the actual scene
+        } else if (diffSec <= 45) {
+          temporalMultiplier = 1.05;
+        } else if (diffSec <= 180) {
+          temporalMultiplier = 0.75;
+        } else {
+          temporalMultiplier = Math.max(0.15, Math.exp(-diffSec / 300));
         }
 
-        // Add standard timing-neighbor alternatives if Twelve Labs returned < 3
-        if (alternatives.length < 3) {
-          const startMs = line.startTimeMs || 0;
-          const fallbackAlts = allFrames
-            .filter((f) => !seenFrameIds.has(f.id))
-            .sort((a, b) => Math.abs(a.timeMs - startMs) - Math.abs(b.timeMs - startMs))
-            .slice(0, 3 - alternatives.length);
+        const adjustedScore = rawScore * temporalMultiplier;
+        return {
+          ...clip,
+          adjustedScore,
+          diffSec,
+        };
+      });
 
-          for (const f of fallbackAlts) {
-            alternatives.push({
-              frame: f,
-              percent: 60,
-              timestampFormatted: f.formattedTime,
-            });
-          }
-        }
+      scoredClips.sort((a, b) => b.adjustedScore - a.adjustedScore);
 
-        suggestions.push({
-          lineIndex: line.index,
-          lineId: line.id,
-          lineText: line.text,
-          formattedStart: line.formattedStart,
-          formattedEnd: line.formattedEnd,
-          startTimeMs: line.startTimeMs,
-          suggestedFrame: snappedFrame || allFrames[0],
-          confidence,
-          confidenceLevel: level,
-          reason: `Twelve Labs AI Match (${snappedFrame?.formattedTime || '00:00'}) • Score ${confidence}%`,
-          alternatives,
-          accepted: level === 'high',
-          engine: 'Twelve Labs Marengo 2.6',
+      if (scoredClips && scoredClips.length > 0) {
+        // Determine best frame: if TwelveLabs top clip is within 90s, use it; otherwise prefer native frame
+        let bestClip = scoredClips[0];
+        let snappedFrame = null;
+        let confidence = 85;
+
+
+      if (bestClip && bestClip.diffSec <= 90) {
+        snappedFrame = TwelveLabsService.findNearestFrame(bestClip.start, allFrames);
+        confidence = Math.min(99, Math.max(40, Math.round(bestClip.adjustedScore)));
+      } else {
+        // Native timeline frame has the real dialogue scene
+        snappedFrame = nativeFrame || allFrames[0];
+        confidence = 92;
+      }
+
+      let level = 'high';
+      if (confidence < 65) level = 'low';
+      else if (confidence < 85) level = 'medium';
+
+      // Alternatives pool (TwelveLabs hits + Native Dialogue timeline frames)
+      const alternatives = [];
+      const seenFrameIds = new Set([snappedFrame?.id]);
+
+      // If native frame wasn't chosen as primary, add it as first alternative
+      if (nativeFrame && !seenFrameIds.has(nativeFrame.id)) {
+        seenFrameIds.add(nativeFrame.id);
+        alternatives.push({
+          frame: nativeFrame,
+          percent: 94,
+          timestampFormatted: nativeFrame.formattedTime,
+          note: 'Exact Dialogue Timestamp',
         });
+      }
+
+      for (let j = 0; j < scoredClips.length && alternatives.length < 4; j++) {
+        const altClip = scoredClips[j];
+        const altFrame = TwelveLabsService.findNearestFrame(altClip.start, allFrames);
+        if (altFrame && !seenFrameIds.has(altFrame.id)) {
+          seenFrameIds.add(altFrame.id);
+          const altPercent = Math.min(98, Math.max(30, Math.round(altClip.adjustedScore || altClip.score || 70)));
+          alternatives.push({
+            frame: altFrame,
+            percent: altPercent,
+            timestampFormatted: altFrame.formattedTime,
+            note: `TwelveLabs (${Math.round(altClip.diffSec)}s away)`,
+          });
+        }
+      }
+
+      // Add neighbor frames if needed
+      if (alternatives.length < 3) {
+        const startMs = line.startTimeMs || 0;
+        const fallbackAlts = allFrames
+          .filter((f) => !seenFrameIds.has(f.id))
+          .sort((a, b) => Math.abs(a.timeMs - startMs) - Math.abs(b.timeMs - startMs))
+          .slice(0, 3 - alternatives.length);
+
+        for (const f of fallbackAlts) {
+          alternatives.push({
+            frame: f,
+            percent: 70,
+            timestampFormatted: f.formattedTime,
+          });
+        }
+      }
+
+      suggestions.push({
+        lineIndex: line.index,
+        lineId: line.id,
+        lineText: line.text,
+        formattedStart: line.formattedStart,
+        formattedEnd: line.formattedEnd,
+        startTimeMs: line.startTimeMs,
+        suggestedFrame: snappedFrame || allFrames[0],
+        confidence,
+        confidenceLevel: level,
+        reason: `Twelve Labs + Timeline Match (${snappedFrame?.formattedTime || '00:00'}) • Score ${confidence}%`,
+        alternatives,
+        accepted: level === 'high',
+        engine: 'Twelve Labs Marengo 3.0',
+      });
+
       } else {
         // Fallback to local heuristic matching for this line
         const localScore = SemanticFrameMatcher.calculateRelevance(line, allFrames[0]);

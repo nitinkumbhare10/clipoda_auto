@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { execFile } = require('child_process');
 
 let mainWindow = null;
 
@@ -99,6 +100,165 @@ ipcMain.handle('dialog:saveZip', async (event, defaultName) => {
     filters: [{ name: 'ZIP Archive', extensions: ['zip'] }],
   });
   return result.canceled ? null : result.filePath;
+});
+
+// Native folder select dialog
+ipcMain.handle('dialog:selectFolder', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Select Destination Folder for Video Clips',
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
+});
+
+function getFfmpegPath() {
+  const localBin = path.join(process.env.HOME || '', '.local/bin/ffmpeg');
+  if (fs.existsSync(localBin)) return localBin;
+  return 'ffmpeg';
+}
+
+function runFfmpeg(args) {
+  return new Promise((resolve, reject) => {
+    const ffmpegExe = getFfmpegPath();
+    execFile(ffmpegExe, args, { maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) {
+        reject(new Error(stderr || err.message));
+      } else {
+        resolve({ stdout, stderr });
+      }
+    });
+  });
+}
+
+// Trim a single video clip using FFmpeg
+ipcMain.handle('ffmpeg:trimClip', async (event, { videoPath, startSec, endSec, outputPath }) => {
+  try {
+    if (!fs.existsSync(videoPath)) {
+      return { success: false, error: 'Video file not found: ' + videoPath };
+    }
+
+    const duration = Math.max(0.1, endSec - startSec);
+
+    // 1. Try fast stream-copy first (instant, 0% CPU loss)
+    try {
+      await runFfmpeg([
+        '-y',
+        '-ss',
+        startSec.toString(),
+        '-to',
+        endSec.toString(),
+        '-i',
+        videoPath,
+        '-c',
+        'copy',
+        '-avoid_negative_ts',
+        'make_zero',
+        outputPath,
+      ]);
+      return { success: true, outputPath };
+    } catch {
+      // 2. Fallback to ultrafast H.264 encode if stream copy fails on keyframes
+      await runFfmpeg([
+        '-y',
+        '-ss',
+        startSec.toString(),
+        '-t',
+        duration.toString(),
+        '-i',
+        videoPath,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        '-crf',
+        '19',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        outputPath,
+      ]);
+      return { success: true, outputPath };
+    }
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Batch trim video clips
+ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }) => {
+  try {
+    if (!fs.existsSync(videoPath)) {
+      return { success: false, error: 'Source video not found: ' + videoPath };
+    }
+    if (!fs.existsSync(outputDir)) {
+      fs.mkdirSync(outputDir, { recursive: true });
+    }
+
+    const manifestLines = ['# Clipoda Video Clips Manifest', ''];
+    let completed = 0;
+
+    for (const clip of clips) {
+      const clipNumber = clip.index + 1;
+      const fileName = `${clipNumber}.mp4`;
+      const outputPath = path.join(outputDir, fileName);
+      const startSec = Math.max(0, clip.startSec);
+      const endSec = Math.max(startSec + 0.1, clip.endSec);
+      const durSec = (endSec - startSec).toFixed(2);
+
+      // Fast trim
+      try {
+        await runFfmpeg([
+          '-y',
+          '-ss',
+          startSec.toString(),
+          '-to',
+          endSec.toString(),
+          '-i',
+          videoPath,
+          '-c',
+          'copy',
+          '-avoid_negative_ts',
+          'make_zero',
+          outputPath,
+        ]);
+      } catch {
+        // Fallback
+        await runFfmpeg([
+          '-y',
+          '-ss',
+          startSec.toString(),
+          '-t',
+          durSec.toString(),
+          '-i',
+          videoPath,
+          '-c:v',
+          'libx264',
+          '-preset',
+          'ultrafast',
+          '-crf',
+          '19',
+          '-c:a',
+          'aac',
+          outputPath,
+        ]);
+      }
+
+      manifestLines.push(
+        `Clip ${clipNumber}: [${clip.formattedStart || startSec} -> ${clip.formattedEnd || endSec}] (${durSec}s)`
+      );
+      manifestLines.push(`Line: "${clip.lineText || ''}"`);
+      manifestLines.push('');
+
+      completed++;
+    }
+
+    fs.writeFileSync(path.join(outputDir, 'dialogue_manifest.txt'), manifestLines.join('\n'), 'utf8');
+
+    return { success: true, count: completed, outputDir };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
 });
 
 ipcMain.handle('fs:writeFile', async (event, filePath, bufferBase64) => {

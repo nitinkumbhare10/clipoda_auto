@@ -4,7 +4,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openVideoDialog: () => ipcRenderer.invoke('dialog:openVideo'),
   openSubtitleDialog: () => ipcRenderer.invoke('dialog:openSubtitle'),
   saveZipDialog: (defaultName) => ipcRenderer.invoke('dialog:saveZip', defaultName),
+  selectFolderDialog: () => ipcRenderer.invoke('dialog:selectFolder'),
   writeFile: (filePath, bufferBase64) => ipcRenderer.invoke('fs:writeFile', filePath, bufferBase64),
+  trimVideoClip: (params) => ipcRenderer.invoke('ffmpeg:trimClip', params),
+  batchTrimClips: (params) => ipcRenderer.invoke('ffmpeg:batchTrim', params),
   uploadVideoToTwelveLabs: (apiKey, indexId, filePath) =>
     ipcRenderer.invoke('twelvelabs:uploadVideo', { apiKey, indexId, filePath }),
   isDesktop: true,

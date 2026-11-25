@@ -15,10 +15,18 @@ export interface SubtitleLine {
   formattedStart?: string;
   formattedEnd?: string;
   boundFrame?: ClipodaFrame | null; // The screenshot locked/bound to this line
+  boundClip?: {
+    startSec: number;
+    endSec: number;
+    formattedStart: string;
+    formattedEnd: string;
+    durationSec: number;
+  } | null;
 }
 
 export interface ClipodaProject {
   id: string;
+  type?: 'screenshots' | 'video_clips';
   videoUri: string;
   videoName: string;
   videoDurationMs: number;

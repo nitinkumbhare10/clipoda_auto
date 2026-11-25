@@ -66,13 +66,41 @@ export class VideoFrameExtractor {
     canvas.height = videoHeight;
     const ctx = canvas.getContext('2d', { willReadFrequently: false });
 
-    // Compute sample timestamps across the entire video
+    // Compute sample timestamps across the video
     const effectiveDurationMs = Math.max(1000, videoDurationMs || 10000);
-    const sampleTimes = [];
-    for (let t = 0; t < effectiveDurationMs; t += stepMs) {
-      sampleTimes.push(t);
+    const sampleSet = new Set();
+
+    const isLongVideo = effectiveDurationMs > 600000; // > 10 minutes (full movie / episode)
+    const hasTimedSubs = rawLines.some((l) => !l.isAutoTimed && (l.startMs || 0) > 0);
+
+    if (isLongVideo && hasTimedSubs) {
+      // Smart Subtitle Sampling: Capture key frames around each dialogue
+      for (const line of rawLines) {
+        const s = Math.max(0, line.startMs || 0);
+        const e = Math.min(effectiveDurationMs, line.endMs || s + 2000);
+        const mid = Math.round((s + e) / 2);
+
+        sampleSet.add(Math.max(0, s - 600));
+        sampleSet.add(s);
+        sampleSet.add(mid);
+        sampleSet.add(e);
+      }
+
+      // Add sparse background anchor shots every 15s to keep overview coverage
+      const sparseStep = 15000;
+      for (let t = 0; t < effectiveDurationMs; t += sparseStep) {
+        sampleSet.add(t);
+      }
+    } else {
+      // Standard video: uniform sampling at specified FPS
+      for (let t = 0; t < effectiveDurationMs; t += stepMs) {
+        sampleSet.add(t);
+      }
     }
-    if (sampleTimes.length === 0) sampleTimes.push(0);
+
+    if (sampleSet.size === 0) sampleSet.add(0);
+    const sampleTimes = Array.from(sampleSet).sort((a, b) => a - b);
+
 
     const allFrames = [];
     const totalShots = sampleTimes.length;
