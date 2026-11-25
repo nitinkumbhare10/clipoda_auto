@@ -197,14 +197,27 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
 
     const manifestLines = ['# Clipoda Video Clips Manifest', ''];
     let completed = 0;
+    const totalClips = clips.length;
 
-    for (const clip of clips) {
-      const clipNumber = clip.index + 1;
+    for (let i = 0; i < totalClips; i++) {
+      const clip = clips[i];
+      // File name is strictly 1.mp4, 2.mp4, etc. based on line index + 1
+      const clipNumber = clip.lineNumber != null ? clip.lineNumber : (clip.index + 1);
       const fileName = `${clipNumber}.mp4`;
       const outputPath = path.join(outputDir, fileName);
       const startSec = Math.max(0, clip.startSec);
       const endSec = Math.max(startSec + 0.1, clip.endSec);
       const durSec = (endSec - startSec).toFixed(2);
+
+      // Notify UI of current progress before cutting
+      event.sender.send('ffmpeg:trimProgress', {
+        current: i + 1,
+        total: totalClips,
+        percent: Math.round(((i) / totalClips) * 100),
+        fileName,
+        clipNumber,
+        status: `Cutting clip ${clipNumber}.mp4...`,
+      });
 
       // Fast trim
       try {
@@ -223,7 +236,7 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
           outputPath,
         ]);
       } catch {
-        // Fallback
+        // Fallback to ultrafast re-encode
         await runFfmpeg([
           '-y',
           '-ss',
@@ -245,12 +258,22 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
       }
 
       manifestLines.push(
-        `Clip ${clipNumber}: [${clip.formattedStart || startSec} -> ${clip.formattedEnd || endSec}] (${durSec}s)`
+        `Clip ${clipNumber} (${fileName}): [${clip.formattedStart || startSec} -> ${clip.formattedEnd || endSec}] (${durSec}s)`
       );
       manifestLines.push(`Line: "${clip.lineText || ''}"`);
       manifestLines.push('');
 
       completed++;
+
+      // Notify UI of updated progress after cutting
+      event.sender.send('ffmpeg:trimProgress', {
+        current: completed,
+        total: totalClips,
+        percent: Math.round((completed / totalClips) * 100),
+        fileName,
+        clipNumber,
+        status: `Completed ${fileName} (${completed}/${totalClips})`,
+      });
     }
 
     fs.writeFileSync(path.join(outputDir, 'dialogue_manifest.txt'), manifestLines.join('\n'), 'utf8');

@@ -8,6 +8,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   writeFile: (filePath, bufferBase64) => ipcRenderer.invoke('fs:writeFile', filePath, bufferBase64),
   trimVideoClip: (params) => ipcRenderer.invoke('ffmpeg:trimClip', params),
   batchTrimClips: (params) => ipcRenderer.invoke('ffmpeg:batchTrim', params),
+  onTrimProgress: (callback) => {
+    const handler = (event, data) => callback(data);
+    ipcRenderer.on('ffmpeg:trimProgress', handler);
+    return () => ipcRenderer.removeListener('ffmpeg:trimProgress', handler);
+  },
   uploadVideoToTwelveLabs: (apiKey, indexId, filePath) =>
     ipcRenderer.invoke('twelvelabs:uploadVideo', { apiKey, indexId, filePath }),
   isDesktop: true,

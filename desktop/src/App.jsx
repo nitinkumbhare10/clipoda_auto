@@ -39,7 +39,8 @@ export default function App() {
 
   // Video clips export state
   const [isExportingClips, setIsExportingClips] = useState(false);
-  const [exportClipsProgress, setExportClipsProgress] = useState('');
+  const [exportClipsProgress, setExportClipsProgress] = useState(null);
+  const [previousLinesSnapshot, setPreviousLinesSnapshot] = useState(null);
 
   // Project state
   const [project, setProject] = useState(null);
@@ -57,10 +58,19 @@ export default function App() {
   // Saved projects list
   const [savedProjects, setSavedProjects] = useState([]);
 
-  // Apply permanent dark theme attribute to body
+  // Apply permanent dark theme attribute to body & listen for trim progress
   useEffect(() => {
     document.body.setAttribute('data-theme', 'dark');
     refreshSavedProjects();
+
+    if (window.electronAPI?.onTrimProgress) {
+      const unsubscribe = window.electronAPI.onTrimProgress((data) => {
+        setExportClipsProgress(data);
+      });
+      return () => {
+        if (typeof unsubscribe === 'function') unsubscribe();
+      };
+    }
   }, []);
 
   const refreshSavedProjects = async () => {
@@ -186,6 +196,9 @@ export default function App() {
   const handleAutoTrimAllLines = () => {
     if (!project || !project.lines.length) return;
 
+    // Save snapshot of current lines so user can undo auto-trim
+    setPreviousLinesSnapshot(JSON.parse(JSON.stringify(project.lines)));
+
     const formatSec = (secs) => {
       const m = Math.floor(secs / 60);
       const s = Math.floor(secs % 60);
@@ -222,8 +235,20 @@ export default function App() {
     DesktopProjectStorageService.saveProject(updatedProj)
       .then(() => refreshSavedProjects())
       .catch((err) => console.warn('Auto-save error:', err));
+  };
 
-    alert(`Success! Auto-trimmed and locked all ${updatedLines.length} lines to their dialogue subtitle timings.`);
+  const handleUndoAutoTrim = () => {
+    if (!previousLinesSnapshot || !project) return;
+    const restoredProj = {
+      ...project,
+      lines: previousLinesSnapshot,
+    };
+    setProject(restoredProj);
+    setPreviousLinesSnapshot(null);
+
+    DesktopProjectStorageService.saveProject(restoredProj)
+      .then(() => refreshSavedProjects())
+      .catch((err) => console.warn('Auto-save error:', err));
   };
 
   const handleExportVideoClips = async () => {
@@ -243,7 +268,13 @@ export default function App() {
     if (!outputDir) return;
 
     setIsExportingClips(true);
-    setExportClipsProgress(`Cutting and exporting ${lockedLines.length} video clips with FFmpeg...`);
+    setExportClipsProgress({
+      percent: 0,
+      current: 0,
+      total: lockedLines.length,
+      status: `Initializing FFmpeg export for ${lockedLines.length} clips...`,
+      fileName: '1.mp4',
+    });
 
     try {
       const videoPath =
@@ -258,8 +289,10 @@ export default function App() {
         );
       }
 
+      // Strictly map line index + 1 so Line 1 becomes 1.mp4, Line 2 becomes 2.mp4, etc.
       const clipsData = lockedLines.map((l) => ({
         index: l.index,
+        lineNumber: l.index + 1,
         startSec: l.boundClip.startSec,
         endSec: l.boundClip.endSec,
         formattedStart: l.boundClip.formattedStart,
@@ -607,6 +640,8 @@ export default function App() {
               onSelectLine={setActiveLineIndex}
               onBindClipToLine={handleBindClipToLine}
               onAutoTrimAll={handleAutoTrimAllLines}
+              onUndoAutoTrim={handleUndoAutoTrim}
+              canUndoAutoTrim={Boolean(previousLinesSnapshot)}
               onResetProject={handleResetProject}
               onSaveProject={handleSaveCurrentProject}
               onExportVideoClips={handleExportVideoClips}
@@ -653,31 +688,80 @@ export default function App() {
         ) : null}
       </main>
 
-      {/* Video Clips Export Loading Modal */}
+      {/* Video Clips Export Loading Modal with Real-Time Progress Bar */}
       {isExportingClips && (
         <div className="fullscreen-modal-overlay" style={{ zIndex: 1200 }}>
           <div
             className="paste-modal-content"
             style={{
-              maxWidth: '420px',
+              maxWidth: '460px',
               textAlign: 'center',
-              padding: '28px 24px',
+              padding: '30px 24px',
               background: '#0d1117',
               border: '1px solid #30363d',
               borderRadius: '16px',
+              boxShadow: '0 20px 50px rgba(0, 0, 0, 0.7)',
             }}
           >
             <Loader2
-              size={36}
+              size={38}
               color="#c084fc"
               className="spin"
               style={{ margin: '0 auto 16px auto', display: 'block' }}
             />
-            <h3 style={{ fontSize: '16px', fontWeight: '700', color: '#f0f6fc', margin: '0 0 8px 0' }}>
-              Exporting Video Clips
+            <h3 style={{ fontSize: '17px', fontWeight: '700', color: '#f0f6fc', margin: '0 0 10px 0' }}>
+              Exporting Video Clips ({exportClipsProgress?.percent != null ? `${exportClipsProgress.percent}%` : '...'})
             </h3>
-            <p style={{ fontSize: '13px', color: '#8b949e', margin: 0 }}>
-              {exportClipsProgress || 'Cutting movie clips with FFmpeg...'}
+
+            {/* Real-time Progress Bar */}
+            <div
+              style={{
+                width: '100%',
+                height: '10px',
+                background: '#161b22',
+                borderRadius: '5px',
+                overflow: 'hidden',
+                margin: '16px 0 12px 0',
+                border: '1px solid #30363d',
+              }}
+            >
+              <div
+                style={{
+                  height: '100%',
+                  width: `${exportClipsProgress?.percent || 0}%`,
+                  background: 'linear-gradient(90deg, #a855f7, #00e5ff)',
+                  borderRadius: '5px',
+                  transition: 'width 0.25s ease-out',
+                  boxShadow: '0 0 10px rgba(168, 85, 247, 0.6)',
+                }}
+              />
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontSize: '12px',
+                color: '#8b949e',
+                marginBottom: '8px',
+                fontWeight: '600',
+              }}
+            >
+              <span>
+                {exportClipsProgress?.current != null && exportClipsProgress?.total != null
+                  ? `Clip ${exportClipsProgress.current} of ${exportClipsProgress.total}`
+                  : 'Preparing FFmpeg...'}
+              </span>
+              <span style={{ color: '#00e5ff' }}>
+                {exportClipsProgress?.fileName ? `File: ${exportClipsProgress.fileName}` : ''}
+              </span>
+            </div>
+
+            <p style={{ fontSize: '13px', color: '#c9d1d9', margin: 0, fontWeight: '500' }}>
+              {exportClipsProgress?.status ||
+                (typeof exportClipsProgress === 'string'
+                  ? exportClipsProgress
+                  : 'Cutting movie clips sequentially into 1.mp4, 2.mp4...')}
             </p>
           </div>
         </div>
