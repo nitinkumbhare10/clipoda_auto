@@ -32,6 +32,7 @@ export default function App() {
 
   // Stepper fps (1 to 5, default 2)
   const [fps, setFps] = useState(2);
+  const [segmentDuration, setSegmentDuration] = useState(10); // Equal chunk slice duration in seconds (default 10s)
 
   // Processing state
   const [isProcessing, setIsProcessing] = useState(false);
@@ -138,7 +139,7 @@ export default function App() {
   };
 
   // Start Movie Video Clipper Mode (Direct Movie Trimming without extraction delay)
-  const handleStartVideoClipper = () => {
+  const handleStartVideoClipper = (customDuration) => {
     if (!videoFile) {
       alert('Please select a movie or video file.');
       return;
@@ -153,6 +154,8 @@ export default function App() {
       alert('Could not parse any subtitle lines. Please check your subtitle content.');
       return;
     }
+
+    const chosenDuration = customDuration || segmentDuration || 10;
 
     // Ensure all lines have numeric index, timestamps, and formatted strings
     const parsedLines = rawLines.map((raw, idx) => ({
@@ -174,6 +177,7 @@ export default function App() {
       subtitleFileName: subtitleFileName || 'Script',
       lines: parsedLines,
       allFrames: [],
+      segmentDuration: chosenDuration,
       createdAt: Date.now(),
     };
 
@@ -310,6 +314,7 @@ export default function App() {
         formattedStart: l.boundClip.formattedStart,
         formattedEnd: l.boundClip.formattedEnd,
         lineText: l.text,
+        segments: l.boundClip.segments || null,
       }));
 
       const res = await window.electronAPI.batchTrimClips({
@@ -548,6 +553,8 @@ export default function App() {
               onOpenPasteModal={() => setPasteModalOpen(true)}
               fps={fps}
               onChangeFps={setFps}
+              segmentDuration={segmentDuration}
+              onChangeSegmentDuration={setSegmentDuration}
               isProcessing={isProcessing}
               processProgress={processProgress}
               onStartExtract={handleStartExtract}
@@ -609,12 +616,12 @@ export default function App() {
                               }`}
                               style={
                                 isClipper && !isDone
-                                  ? {
-                                      background: 'rgba(168, 85, 247, 0.15)',
-                                      color: '#c084fc',
-                                      borderColor: 'rgba(168, 85, 247, 0.3)',
-                                    }
-                                  : undefined
+                                ? {
+                                    background: 'rgba(168, 85, 247, 0.15)',
+                                    color: '#c084fc',
+                                    borderColor: 'rgba(168, 85, 247, 0.3)',
+                                  }
+                                : undefined
                               }
                             >
                               {isDone ? <CheckCircle2 size={11} /> : isClipper ? <Scissors size={11} /> : <Bookmark size={11} />}
@@ -658,6 +665,12 @@ export default function App() {
               project={project}
               lines={project.lines}
               activeLineIndex={activeLineIndex}
+              segmentDuration={project.segmentDuration || segmentDuration || 10}
+              onChangeSegmentDuration={(newDur) => {
+                const updated = { ...project, segmentDuration: newDur };
+                setProject(updated);
+                DesktopProjectStorageService.saveProject(updated).catch(() => {});
+              }}
               onSelectLine={setActiveLineIndex}
               onBindClipToLine={handleBindClipToLine}
               onAutoTrimAll={handleAutoTrimAllLines}

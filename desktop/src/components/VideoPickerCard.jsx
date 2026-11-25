@@ -27,6 +27,8 @@ export function VideoPickerCard({
   onOpenPasteModal,
   fps,
   onChangeFps,
+  segmentDuration = 10,
+  onChangeSegmentDuration,
   isProcessing,
   processProgress,
   onStartExtract,
@@ -273,14 +275,64 @@ export function VideoPickerCard({
         </>
       ) : (
         <>
+          {/* Equal Chunk Slices Stepper & Presets */}
+          <div className="stepper-container" style={{ borderColor: 'rgba(168, 85, 247, 0.3)' }}>
+            <div className="stepper-label-row">
+              <Scissors size={18} color="#c084fc" />
+              <span className="stepper-label" style={{ color: '#c084fc' }}>Equal Clip Duration</span>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <div className="chunk-presets-group">
+                {[5, 10, 15, 20, 30].map((dur) => (
+                  <button
+                    key={dur}
+                    type="button"
+                    className={`chunk-preset-btn ${segmentDuration === dur ? 'preset-active' : ''}`}
+                    onClick={() => onChangeSegmentDuration && onChangeSegmentDuration(dur)}
+                  >
+                    {dur}s
+                  </button>
+                ))}
+              </div>
+
+              <div className="stepper-controls">
+                <button
+                  type="button"
+                  className="step-btn"
+                  disabled={segmentDuration <= 2}
+                  onClick={() => onChangeSegmentDuration && onChangeSegmentDuration(Math.max(2, segmentDuration - 1))}
+                  title="-1 second"
+                >
+                  <Minus size={16} />
+                </button>
+
+                <div className="step-value-badge" style={{ borderColor: '#a855f7', minWidth: '46px' }}>
+                  <span className="step-value-number" style={{ color: '#c084fc' }}>{segmentDuration}</span>
+                  <span className="step-value-unit">s</span>
+                </div>
+
+                <button
+                  type="button"
+                  className="step-btn"
+                  disabled={segmentDuration >= 120}
+                  onClick={() => onChangeSegmentDuration && onChangeSegmentDuration(Math.min(120, segmentDuration + 1))}
+                  title="+1 second"
+                >
+                  <Plus size={16} />
+                </button>
+              </div>
+            </div>
+          </div>
+
           {/* Video Clipper Info */}
           <div className="clipper-info-box">
             <div className="clipper-info-header">
               <Film size={16} color="#c084fc" />
-              <span>Full Movie Video Clipper</span>
+              <span>Auto-Segmented Movie Video Clipper ({segmentDuration}s clips)</span>
             </div>
             <p className="clipper-info-text">
-              Directly trim and crop video segments from your movie for each dialogue line. No frame extraction waiting time!
+              Puri movie ko automatically <b>{segmentDuration} seconds</b> ke equal clips me divide kiya jayega. Aap kisi bhi clip ko line ke liye select kar sakte hain, usme se exact seconds sub-trim kar sakte hain, aur 2 ya zyada clips ko merge bhi kar sakte hain!
             </p>
           </div>
 
@@ -289,10 +341,10 @@ export function VideoPickerCard({
             type="button"
             className="start-btn start-btn-purple"
             disabled={!isReady}
-            onClick={onStartVideoClipper}
+            onClick={() => onStartVideoClipper(segmentDuration)}
           >
             <Scissors size={18} />
-            <span>Open Movie Video Clipper</span>
+            <span>Open Movie Video Clipper ({segmentDuration}s Slices)</span>
           </button>
         </>
       )}

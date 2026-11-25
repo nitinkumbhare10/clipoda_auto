@@ -2093,3 +2093,206 @@ body {
   opacity: 0.95;
   transform: translateY(-1px);
 }
+
+/* Movie Slices Filmstrip & Equal Chunks Styling */
+.chunk-presets-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chunk-preset-btn {
+  background: #161b22;
+  border: 1px solid #30363d;
+  color: #c9d1d9;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.chunk-preset-btn:hover {
+  border-color: #a855f7;
+  color: #ffffff;
+}
+
+.chunk-preset-btn.preset-active {
+  background: rgba(168, 85, 247, 0.25);
+  border-color: #a855f7;
+  color: #c084fc;
+}
+
+.movie-slices-section {
+  width: 100%;
+  margin-top: 14px;
+  background: #0d1117;
+  border: 1px solid #21262d;
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.movie-slices-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.movie-slices-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f0f6fc;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.movie-slices-scroll {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  scrollbar-width: thin;
+}
+
+.movie-slice-card {
+  flex-shrink: 0;
+  width: 138px;
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  padding: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.movie-slice-card:hover {
+  border-color: #a855f7;
+  transform: translateY(-2px);
+  background: #1c2129;
+}
+
+.movie-slice-card.slice-active {
+  border-color: #00e5ff;
+  box-shadow: 0 0 10px rgba(0, 229, 255, 0.35);
+  background: rgba(0, 229, 255, 0.08);
+}
+
+.movie-slice-card.slice-merged {
+  border-color: #a855f7;
+  box-shadow: 0 0 10px rgba(168, 85, 247, 0.4);
+  background: rgba(168, 85, 247, 0.1);
+}
+
+.movie-slice-card.slice-locked {
+  border-color: #10b981;
+  background: rgba(168, 247, 185, 0.06);
+}
+
+.slice-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.slice-num {
+  font-size: 11px;
+  font-weight: 700;
+  color: #f0f6fc;
+}
+
+.slice-dur {
+  font-size: 10px;
+  font-weight: 700;
+  color: #c084fc;
+  background: rgba(168, 85, 247, 0.15);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.slice-time-range {
+  font-size: 10.5px;
+  color: #8b949e;
+  font-family: monospace;
+  margin-bottom: 8px;
+}
+
+.slice-card-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.slice-action-btn {
+  flex: 1;
+  padding: 3px 0;
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 4px;
+  border: 1px solid #30363d;
+  background: #21262d;
+  color: #c9d1d9;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  text-align: center;
+}
+
+.slice-action-btn:hover {
+  background: #30363d;
+  color: #ffffff;
+}
+
+.slice-action-btn.btn-merge {
+  background: rgba(168, 85, 247, 0.2);
+  color: #c084fc;
+  border-color: rgba(168, 85, 247, 0.4);
+}
+
+.slice-action-btn.btn-merge:hover {
+  background: rgba(168, 85, 247, 0.35);
+  color: #ffffff;
+}
+
+/* Merged Parts Strip inside Trimmer */
+.merged-parts-container {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  background: rgba(168, 85, 247, 0.1);
+  border: 1px solid rgba(168, 85, 247, 0.3);
+  padding: 8px 12px;
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+
+.merged-part-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #161b22;
+  border: 1px solid #30363d;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #f0f6fc;
+}
+
+.merged-part-remove {
+  background: none;
+  border: none;
+  color: #f85149;
+  cursor: pointer;
+  padding: 0;
+  display: flex;
+  align-items: center;
+}
+

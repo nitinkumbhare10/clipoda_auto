@@ -219,49 +219,144 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
         status: `Cutting clip ${clipNumber}.mp4...`,
       });
 
-      // Fast trim
-      try {
-        await runFfmpeg([
-          '-y',
-          '-ss',
-          startSec.toString(),
-          '-to',
-          endSec.toString(),
-          '-i',
-          videoPath,
-          '-c',
-          'copy',
-          '-avoid_negative_ts',
-          'make_zero',
-          outputPath,
-        ]);
-      } catch {
-        // Fallback to ultrafast re-encode
-        await runFfmpeg([
-          '-y',
-          '-ss',
-          startSec.toString(),
-          '-t',
-          durSec.toString(),
-          '-i',
-          videoPath,
-          '-c:v',
-          'libx264',
-          '-preset',
-          'ultrafast',
-          '-crf',
-          '19',
-          '-c:a',
-          'aac',
-          outputPath,
-        ]);
-      }
+      // Check if this clip has multiple merged segments
+      const hasMultipleSegments = Array.isArray(clip.segments) && clip.segments.length > 1;
 
-      manifestLines.push(
-        `Clip ${clipNumber} (${fileName}): [${clip.formattedStart || startSec} -> ${clip.formattedEnd || endSec}] (${durSec}s)`
-      );
-      manifestLines.push(`Line: "${clip.lineText || ''}"`);
-      manifestLines.push('');
+      if (hasMultipleSegments) {
+        // Multi-segment merge workflow
+        const tempSegmentFiles = [];
+        const concatListPath = path.join(outputDir, `_temp_${clipNumber}_list.txt`);
+
+        try {
+          for (let sIdx = 0; sIdx < clip.segments.length; sIdx++) {
+            const seg = clip.segments[sIdx];
+            const segStart = Math.max(0, seg.startSec);
+            const segEnd = Math.max(segStart + 0.1, seg.endSec);
+            const segDur = (segEnd - segStart).toFixed(2);
+            const segTempPath = path.join(outputDir, `_temp_${clipNumber}_part${sIdx + 1}.mp4`);
+            tempSegmentFiles.push(segTempPath);
+
+            // Cut segment
+            try {
+              await runFfmpeg([
+                '-y',
+                '-ss', segStart.toString(),
+                '-to', segEnd.toString(),
+                '-i', videoPath,
+                '-c', 'copy',
+                '-avoid_negative_ts', 'make_zero',
+                segTempPath,
+              ]);
+            } catch {
+              await runFfmpeg([
+                '-y',
+                '-ss', segStart.toString(),
+                '-t', segDur.toString(),
+                '-i', videoPath,
+                '-c:v', 'libx264',
+                '-preset', 'ultrafast',
+                '-crf', '19',
+                '-c:a', 'aac',
+                segTempPath,
+              ]);
+            }
+          }
+
+          // Write concat list
+          const listContent = tempSegmentFiles
+            .map((p) => `file '${path.resolve(p).replace(/'/g, "'\\''")}'`)
+            .join('\n');
+          fs.writeFileSync(concatListPath, listContent, 'utf8');
+
+          // Concat segments together
+          try {
+            await runFfmpeg([
+              '-y',
+              '-f', 'concat',
+              '-safe', '0',
+              '-i', concatListPath,
+              '-c', 'copy',
+              outputPath,
+            ]);
+          } catch {
+            await runFfmpeg([
+              '-y',
+              '-f', 'concat',
+              '-safe', '0',
+              '-i', concatListPath,
+              '-c:v', 'libx264',
+              '-preset', 'ultrafast',
+              '-crf', '19',
+              '-c:a', 'aac',
+              outputPath,
+            ]);
+          }
+        } finally {
+          // Cleanup temporary segment files & list
+          if (fs.existsSync(concatListPath)) {
+            try { fs.unlinkSync(concatListPath); } catch {}
+          }
+          for (const tmp of tempSegmentFiles) {
+            if (fs.existsSync(tmp)) {
+              try { fs.unlinkSync(tmp); } catch {}
+            }
+          }
+        }
+
+        const totalMergedDur = clip.segments.reduce((acc, s) => acc + (s.endSec - s.startSec), 0).toFixed(2);
+        manifestLines.push(
+          `Clip ${clipNumber} (${fileName}): MERGED ${clip.segments.length} parts (total ${totalMergedDur}s)`
+        );
+        clip.segments.forEach((s, idx) => {
+          manifestLines.push(`   Part ${idx + 1}: [${s.formattedStart || s.startSec} -> ${s.formattedEnd || s.endSec}]`);
+        });
+        manifestLines.push(`Line: "${clip.lineText || ''}"`);
+        manifestLines.push('');
+      } else {
+        // Single segment trim (fast stream copy with encode fallback)
+        try {
+          await runFfmpeg([
+            '-y',
+            '-ss',
+            startSec.toString(),
+            '-to',
+            endSec.toString(),
+            '-i',
+            videoPath,
+            '-c',
+            'copy',
+            '-avoid_negative_ts',
+            'make_zero',
+            outputPath,
+          ]);
+        } catch {
+          // Fallback to ultrafast re-encode
+          await runFfmpeg([
+            '-y',
+            '-ss',
+            startSec.toString(),
+            '-t',
+            durSec.toString(),
+            '-i',
+            videoPath,
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            '-crf',
+            '19',
+            '-c:a',
+            'aac',
+            outputPath,
+          ]);
+        }
+
+        manifestLines.push(
+          `Clip ${clipNumber} (${fileName}): [${clip.formattedStart || startSec} -> ${clip.formattedEnd || endSec}] (${durSec}s)`
+        );
+        manifestLines.push(`Line: "${clip.lineText || ''}"`);
+        manifestLines.push('');
+      }
 
       completed++;
 
