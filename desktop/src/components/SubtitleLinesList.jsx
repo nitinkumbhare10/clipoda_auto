@@ -123,7 +123,7 @@ export function SubtitleLinesList({
                       }}
                     >
                       <CheckCircle2 size={12} />
-                      Clip {item.boundClip.durationSec}s [{item.boundClip.formattedStart}]
+                      Clip {item.boundClip.durationSec}s
                     </span>
                   ) : hasFrame ? (
                     <span className="line-bound-pill">

@@ -41,6 +41,7 @@ export default function App() {
   // Video clips export state
   const [isExportingClips, setIsExportingClips] = useState(false);
   const [exportClipsProgress, setExportClipsProgress] = useState(null);
+  const [exportSuccessData, setExportSuccessData] = useState(null);
   const [previousLinesSnapshot, setPreviousLinesSnapshot] = useState(null);
 
   // Project state
@@ -324,9 +325,7 @@ export default function App() {
       });
 
       if (res && res.success) {
-        alert(
-          `Success! ${res.count} video clips exported into:\n${res.outputDir}\n\nFiles: 1.mp4, 2.mp4... + dialogue_manifest.txt.`
-        );
+        setExportSuccessData({ count: res.count, outputDir: res.outputDir });
       } else {
         throw new Error(res?.error || 'Failed to export video clips.');
       }
@@ -334,7 +333,7 @@ export default function App() {
       alert(`Export Error: ${err.message}`);
     } finally {
       setIsExportingClips(false);
-      setExportClipsProgress('');
+      setExportClipsProgress(null);
     }
   };
 
@@ -728,9 +727,7 @@ export default function App() {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(5, 8, 16, 0.72)',
-            backdropFilter: 'blur(8px)',
-            WebkitBackdropFilter: 'blur(8px)',
+            background: 'rgba(5, 8, 16, 0.85)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -745,9 +742,9 @@ export default function App() {
               textAlign: 'center',
               padding: '32px 28px',
               background: '#0d1117',
-              border: '1px solid rgba(0, 229, 255, 0.3)',
+              border: '1.5px solid rgba(0, 229, 255, 0.5)',
               borderRadius: '16px',
-              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.85)',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.95), 0 0 25px rgba(0, 229, 255, 0.2)',
             }}
           >
             <Loader2
@@ -756,8 +753,8 @@ export default function App() {
               className="spin"
               style={{ margin: '0 auto 16px auto', display: 'block' }}
             />
-            <h3 style={{ fontSize: '18px', fontWeight: '700', color: '#f0f6fc', margin: '0 0 10px 0' }}>
-              Exporting Video Clips ({exportClipsProgress?.percent != null ? `${exportClipsProgress.percent}%` : '0%'})
+            <h3 style={{ fontSize: '18px', fontWeight: '800', color: '#f0f6fc', margin: '0 0 10px 0' }}>
+              Processing Video Clips ({exportClipsProgress?.percent != null ? `${exportClipsProgress.percent}%` : '0%'})
             </h3>
 
             {/* Real-time Progress Bar */}
@@ -799,7 +796,7 @@ export default function App() {
                   ? `Clip ${exportClipsProgress.current} of ${exportClipsProgress.total}`
                   : 'Preparing FFmpeg...'}
               </span>
-              <span style={{ color: '#00e5ff' }}>
+              <span style={{ color: '#00e5ff', fontWeight: '700' }}>
                 {exportClipsProgress?.fileName ? `File: ${exportClipsProgress.fileName}` : ''}
               </span>
             </div>
@@ -810,6 +807,83 @@ export default function App() {
                   ? exportClipsProgress
                   : 'Cutting movie clips sequentially into 1.mp4, 2.mp4...')}
             </p>
+          </div>
+        </div>
+      )}
+
+      {/* Export Success Modal */}
+      {exportSuccessData && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(3, 7, 18, 0.85)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 9999,
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '460px',
+              margin: '0 20px',
+              textAlign: 'center',
+              padding: '28px',
+              background: '#0d1117',
+              border: '1.5px solid #10b981',
+              borderRadius: '16px',
+              boxShadow: '0 20px 60px rgba(0, 0, 0, 0.95), 0 0 25px rgba(16, 185, 129, 0.2)',
+            }}
+          >
+            <CheckCircle2 size={44} color="#10b981" style={{ margin: '0 auto 12px auto' }} />
+            <h3 style={{ fontSize: '18px', fontWeight: '800', color: '#f0f6fc', margin: '0 0 8px 0' }}>
+              Export Completed!
+            </h3>
+            <p style={{ fontSize: '13.5px', color: '#94a3b8', margin: '0 0 16px 0', lineHeight: '1.5' }}>
+              Successfully exported <strong>{exportSuccessData.count} clips</strong> into:
+              <br />
+              <span style={{ color: '#00e5ff', fontFamily: 'monospace', fontSize: '12px' }}>
+                {exportSuccessData.outputDir}
+              </span>
+            </p>
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
+              {window.electronAPI?.openFolder && (
+                <button
+                  type="button"
+                  onClick={() => window.electronAPI.openFolder(exportSuccessData.outputDir)}
+                  style={{
+                    padding: '8px 18px',
+                    borderRadius: '8px',
+                    background: 'linear-gradient(135deg, #10b981, #059669)',
+                    color: '#ffffff',
+                    border: 'none',
+                    fontWeight: '700',
+                    fontSize: '13px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Open Output Folder
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setExportSuccessData(null)}
+                style={{
+                  padding: '8px 18px',
+                  borderRadius: '8px',
+                  background: '#21262d',
+                  color: '#f0f6fc',
+                  border: '1px solid #30363d',
+                  fontWeight: '600',
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                }}
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

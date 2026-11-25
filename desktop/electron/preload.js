@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   uploadVideoToTwelveLabs: (apiKey, indexId, filePath) =>
     ipcRenderer.invoke('twelvelabs:uploadVideo', { apiKey, indexId, filePath }),
+  openFolder: (folderPath) => ipcRenderer.invoke('shell:openPath', folderPath),
   isDesktop: true,
 });
 

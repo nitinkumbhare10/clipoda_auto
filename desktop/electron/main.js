@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
@@ -111,6 +111,15 @@ ipcMain.handle('dialog:selectFolder', async () => {
   return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
 });
 
+// Open folder in system file manager
+ipcMain.handle('shell:openPath', async (event, folderPath) => {
+  if (folderPath && fs.existsSync(folderPath)) {
+    shell.openPath(folderPath);
+    return true;
+  }
+  return false;
+});
+
 function getFfmpegPath() {
   const localBin = path.join(process.env.HOME || '', '.local/bin/ffmpeg');
   if (fs.existsSync(localBin)) return localBin;
@@ -124,10 +133,9 @@ function getFfprobePath() {
 }
 
 function hasAudioStream(videoPath) {
-  try {
-    const { execFileSync } = require('child_process');
+  return new Promise((resolve) => {
     const ffprobeExe = getFfprobePath();
-    const out = execFileSync(
+    execFile(
       ffprobeExe,
       [
         '-v', 'error',
@@ -136,12 +144,16 @@ function hasAudioStream(videoPath) {
         '-of', 'default=noprint_wrappers=1:nokey=1',
         videoPath,
       ],
-      { encoding: 'utf8' }
+      { maxBuffer: 1024 * 1024 },
+      (err, stdout) => {
+        if (err) {
+          resolve(true);
+        } else {
+          resolve(stdout ? stdout.trim().length > 0 : true);
+        }
+      }
     );
-    return out.trim().length > 0;
-  } catch {
-    return true;
-  }
+  });
 }
 
 function runFfmpeg(args) {
@@ -165,7 +177,7 @@ ipcMain.handle('ffmpeg:trimClip', async (event, { videoPath, startSec, endSec, o
     }
 
     const duration = Math.max(0.1, endSec - startSec).toFixed(2);
-    const hasAudio = hasAudioStream(videoPath);
+    const hasAudio = await hasAudioStream(videoPath);
     const args = [
       '-y',
       '-ss',
@@ -204,6 +216,7 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
       fs.mkdirSync(outputDir, { recursive: true });
     }
 
+    const hasAudio = await hasAudioStream(videoPath);
     const manifestLines = ['# Clipoda Video Clips Manifest', ''];
     let completed = 0;
     const totalClips = clips.length;
@@ -234,7 +247,6 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
       if (hasMultipleSegments) {
         // Multi-segment merge workflow using FFmpeg filter_complex concat
         // This guarantees 100% exact frame-accurate duration down to the millisecond
-        const hasAudio = hasAudioStream(videoPath);
         const args = ['-y'];
 
         for (let sIdx = 0; sIdx < clip.segments.length; sIdx++) {
@@ -294,7 +306,6 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
       } else {
         // Single segment trim: frame-accurate decode and ultrafast encode
         // Strictly cuts exact durSec duration without GOP / keyframe snapping
-        const hasAudio = hasAudioStream(videoPath);
         const args = [
           '-y',
           '-ss',
