@@ -51,24 +51,26 @@ export function SubtitleLinesList({
       </div>
 
       <div className="lines-scroll-list">
-        {filteredLines.map((item) => {
-          const isSelected = activeLineIndex === item.index;
+        {filteredLines.map((item, idx) => {
+          const lineIdx = typeof item.index === 'number' && !isNaN(item.index) ? item.index : idx;
+          const lineNum = lineIdx + 1;
+          const isSelected = activeLineIndex === lineIdx;
           const hasFrame = !!item.boundFrame?.uri;
           const hasClip = !!item.boundClip;
           const isBound = hasFrame || hasClip;
 
           return (
             <div
-              key={item.id}
+              key={item.id || `line_${lineIdx}`}
               className={`line-card-item ${isSelected ? 'line-card-selected' : ''}`}
-              onClick={() => onSelectLine(item.index)}
+              onClick={() => onSelectLine(lineIdx)}
             >
               {/* Thumbnail of bound frame or Clip Icon */}
               <div className="line-card-thumb-wrap">
                 {hasFrame ? (
                   <img
                     src={item.boundFrame.uri}
-                    alt={`Line ${item.index + 1}`}
+                    alt={`Line ${lineNum}`}
                     className="line-card-thumb-img"
                   />
                 ) : hasClip ? (
@@ -90,7 +92,7 @@ export function SubtitleLinesList({
 
                 {hasFrame && (
                   <div className="line-card-thumb-badge">
-                    <span>{item.index + 1}</span>
+                    <span>{lineNum}</span>
                   </div>
                 )}
 
@@ -108,7 +110,7 @@ export function SubtitleLinesList({
               <div className="line-card-body">
                 <div className="line-card-top">
                   <span className={`line-num-badge ${isSelected ? 'badge-selected' : ''}`}>
-                    Line {item.index + 1}
+                    Line {lineNum}
                   </span>
 
                   {hasClip ? (

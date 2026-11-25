@@ -148,11 +148,23 @@ export default function App() {
       return;
     }
 
-    const parsedLines = SubtitleParser.parse(subtitleContent);
-    if (!parsedLines || parsedLines.length === 0) {
+    const rawLines = SubtitleParser.parse(subtitleContent);
+    if (!rawLines || rawLines.length === 0) {
       alert('Could not parse any subtitle lines. Please check your subtitle content.');
       return;
     }
+
+    // Ensure all lines have numeric index, timestamps, and formatted strings
+    const parsedLines = rawLines.map((raw, idx) => ({
+      id: `line_${idx}`,
+      index: idx,
+      startTimeMs: raw.startMs ?? (raw.startTimeMs || 0),
+      endTimeMs: raw.endMs ?? (raw.endTimeMs || (raw.startMs || 0) + 2500),
+      formattedStart: SubtitleParser.formatMs(raw.startMs ?? (raw.startTimeMs || 0)),
+      formattedEnd: SubtitleParser.formatMs(raw.endMs ?? (raw.endTimeMs || (raw.startMs || 0) + 2500)),
+      text: raw.text || '',
+      boundClip: null,
+    }));
 
     const newProj = {
       id: `clipper_${Date.now()}`,
@@ -369,6 +381,15 @@ export default function App() {
     try {
       const loaded = await DesktopProjectStorageService.loadProject(id);
       if (loaded) {
+        if (Array.isArray(loaded.lines)) {
+          loaded.lines = loaded.lines.map((l, idx) => ({
+            ...l,
+            index: typeof l.index === 'number' && !isNaN(l.index) ? l.index : idx,
+            id: l.id || `line_${idx}`,
+            formattedStart: l.formattedStart || SubtitleParser.formatMs(l.startTimeMs || 0),
+            formattedEnd: l.formattedEnd || SubtitleParser.formatMs(l.endTimeMs || 0),
+          }));
+        }
         setProject(loaded);
         setActiveLineIndex(0);
       } else {

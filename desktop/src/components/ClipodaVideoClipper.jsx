@@ -8,23 +8,15 @@ import {
   CheckCircle2,
   Lock,
   Unlock,
-  ArrowLeft,
-  ArrowRight,
   Bookmark,
   RefreshCw,
-  FolderOpen,
-  Volume2,
-  VolumeX,
-  FastForward,
-  Sparkles,
   Zap,
-  Sliders,
   Check,
-  Download,
   Loader2,
   Clock,
   Trash2,
-  Hash,
+  Keyboard,
+  X,
 } from 'lucide-react';
 
 export function ClipodaVideoClipper({
@@ -44,6 +36,13 @@ export function ClipodaVideoClipper({
 }) {
   const currentLine = lines[activeLineIndex] || lines[0];
 
+  // Guarantee line number is NEVER NaN
+  const displayLineIndex =
+    typeof currentLine?.index === 'number' && !isNaN(currentLine.index)
+      ? currentLine.index
+      : activeLineIndex;
+  const displayLineNum = displayLineIndex + 1;
+
   const videoRef = useRef(null);
   const previewTimerRef = useRef(null);
   const toastTimerRef = useRef(null);
@@ -53,14 +52,14 @@ export function ClipodaVideoClipper({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isLoopingClip, setIsLoopingClip] = useState(false);
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
 
   // Active trim points for the current line (in seconds)
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(3);
 
   // Visual confirmation toast state
-  const [toast, setToast] = useState(null); // { message, type: 'start' | 'end' | 'lock' | 'unlock' | 'nav' }
-  const [lastAutoSavedTime, setLastAutoSavedTime] = useState('Saved');
+  const [toast, setToast] = useState(null);
 
   const showConfirmationToast = useCallback((message, type = 'info') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -109,7 +108,6 @@ export function ClipodaVideoClipper({
   useEffect(() => {
     if (!currentLine) return;
 
-    // Clean up any ongoing preview
     if (previewTimerRef.current) {
       clearInterval(previewTimerRef.current);
       previewTimerRef.current = null;
@@ -227,22 +225,7 @@ export function ClipodaVideoClipper({
     showConfirmationToast(`✓ Snapped to Dialogue: ${formatSec(subStartSec)} → ${formatSec(subEndSec)}`, 'info');
   };
 
-  // Nudge trim points
-  const handleNudgeStart = (delta) => {
-    const newStart = Math.max(0, Math.min(trimEnd - 0.2, trimStart + delta));
-    const rounded = Number(newStart.toFixed(2));
-    setTrimStart(rounded);
-    if (videoRef.current) videoRef.current.currentTime = rounded;
-  };
-
-  const handleNudgeEnd = (delta) => {
-    const newEnd = Math.max(trimStart + 0.2, Math.min(duration || 999999, trimEnd + delta));
-    const rounded = Number(newEnd.toFixed(2));
-    setTrimEnd(rounded);
-    if (videoRef.current) videoRef.current.currentTime = rounded;
-  };
-
-  // Step seek playback by delta seconds (e.g. ±0.5s for arrow navigation)
+  // Step seek playback by delta seconds (±0.5s for arrow navigation)
   const handleSeekDelta = (deltaSec) => {
     if (!videoRef.current) return;
     const target = Math.max(0, Math.min(duration || 999999, videoRef.current.currentTime + deltaSec));
@@ -250,77 +233,67 @@ export function ClipodaVideoClipper({
     setCurrentTime(target);
   };
 
-  // Lock / Unlock Video Clip to Active Line
+  // Lock / Unlock Video Clip to Active Line using SAME BUTTON
   const isCurrentLineLocked = Boolean(currentLine?.boundClip);
 
-  const handleLockClip = () => {
-    if (!currentLine) return;
-    const boundClip = {
-      startSec: Number(trimStart.toFixed(2)),
-      endSec: Number(trimEnd.toFixed(2)),
-      formattedStart: formatSec(trimStart),
-      formattedEnd: formatSec(trimEnd),
-      durationSec: Number((trimEnd - trimStart).toFixed(2)),
-    };
-    onBindClipToLine(activeLineIndex, boundClip);
-    showConfirmationToast(`✓ Line ${activeLineIndex + 1} Clip Locked (${boundClip.durationSec}s)`, 'lock');
-
-    // Auto-advance to next line for rapid clipping workflow
-    if (activeLineIndex < lines.length - 1) {
-      setTimeout(() => {
-        onSelectLine(activeLineIndex + 1);
-      }, 200);
-    }
-  };
-
-  const handleUnlockClip = () => {
-    if (!currentLine) return;
-    onBindClipToLine(activeLineIndex, null);
-    showConfirmationToast(`✕ Line ${activeLineIndex + 1} Clip Unlocked / Removed`, 'unlock');
-  };
-
   const handleToggleLockClip = () => {
+    if (!currentLine) return;
+
     if (isCurrentLineLocked) {
-      handleUnlockClip();
+      // UNLOCK
+      onBindClipToLine(activeLineIndex, null);
+      showConfirmationToast(`✕ Line ${displayLineNum} Clip Unlocked / Removed`, 'unlock');
     } else {
-      handleLockClip();
+      // LOCK
+      const boundClip = {
+        startSec: Number(trimStart.toFixed(2)),
+        endSec: Number(trimEnd.toFixed(2)),
+        formattedStart: formatSec(trimStart),
+        formattedEnd: formatSec(trimEnd),
+        durationSec: Number((trimEnd - trimStart).toFixed(2)),
+      };
+      onBindClipToLine(activeLineIndex, boundClip);
+      showConfirmationToast(`✓ Line ${displayLineNum} Clip Locked (${boundClip.durationSec}s)`, 'lock');
+
+      // Auto-advance to next line for fast flow
+      if (activeLineIndex < lines.length - 1) {
+        setTimeout(() => {
+          onSelectLine(activeLineIndex + 1);
+        }, 180);
+      }
     }
   };
 
-  // Keyboard Shortcuts implementation:
-  // - Ctrl + S: Set Start time
-  // - Ctrl + E: Set End time
-  // - ArrowLeft: -0.5s seek in video
-  // - ArrowRight: +0.5s seek in video
-  // - Ctrl + ArrowLeft: Previous Line
+  // Keyboard Shortcuts:
+  // - Ctrl + S: Set Start
+  // - Ctrl + E: Set End
+  // - ArrowLeft: -0.5s seek
+  // - ArrowRight: +0.5s seek
   // - Ctrl + ArrowRight: Next Line
+  // - Ctrl + ArrowLeft: Previous Line
   // - Space: Toggle Play/Pause
   // - P: Preview Clip
   // - L: Toggle Lock Clip
   useEffect(() => {
     const handleKeyDown = (e) => {
-      // Don't intercept when user is typing in input or select
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') {
         return;
       }
 
       const isCtrl = e.ctrlKey || e.metaKey;
 
-      // 1. Ctrl + S -> Set Start Time
       if (isCtrl && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
         handleSetStartToCurrent();
         return;
       }
 
-      // 2. Ctrl + E -> Set End Time
       if (isCtrl && (e.key === 'e' || e.key === 'E')) {
         e.preventDefault();
         handleSetEndToCurrent();
         return;
       }
 
-      // 3. Ctrl + ArrowRight -> Next Line
       if (isCtrl && e.key === 'ArrowRight') {
         e.preventDefault();
         if (activeLineIndex < lines.length - 1) {
@@ -330,7 +303,6 @@ export function ClipodaVideoClipper({
         return;
       }
 
-      // 4. Ctrl + ArrowLeft -> Previous Line
       if (isCtrl && e.key === 'ArrowLeft') {
         e.preventDefault();
         if (activeLineIndex > 0) {
@@ -340,35 +312,30 @@ export function ClipodaVideoClipper({
         return;
       }
 
-      // 5. Left Arrow -> Seek -0.5s in Video
       if (!isCtrl && e.key === 'ArrowLeft') {
         e.preventDefault();
         handleSeekDelta(-0.5);
         return;
       }
 
-      // 6. Right Arrow -> Seek +0.5s in Video
       if (!isCtrl && e.key === 'ArrowRight') {
         e.preventDefault();
         handleSeekDelta(0.5);
         return;
       }
 
-      // 7. Space -> Play/Pause
       if (e.key === ' ' || e.code === 'Space') {
         e.preventDefault();
         togglePlay();
         return;
       }
 
-      // 8. P -> Preview Clip
       if (e.key === 'p' || e.key === 'P') {
         e.preventDefault();
         handlePreviewClip();
         return;
       }
 
-      // 9. L -> Lock/Unlock Clip
       if (e.key === 'l' || e.key === 'L') {
         e.preventDefault();
         handleToggleLockClip();
@@ -388,13 +355,12 @@ export function ClipodaVideoClipper({
     isPlaying,
     isCurrentLineLocked,
     currentLine,
+    displayLineNum,
     showConfirmationToast,
     onSelectLine,
   ]);
 
   const boundCount = lines.filter((l) => !!l.boundClip).length;
-  const isFirstLine = activeLineIndex === 0;
-  const isLastLine = activeLineIndex === lines.length - 1;
   const clipDuration = Math.max(0, trimEnd - trimStart).toFixed(2);
   const dialogueDuration = Math.max(0, subEndSec - subStartSec).toFixed(2);
 
@@ -486,9 +452,18 @@ export function ClipodaVideoClipper({
             </div>
 
             {/* Line Counter & Direct Line Jump Selector */}
-            <div className="line-counter-row" style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <div
+              className="line-counter-row"
+              style={{
+                marginTop: '8px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '10px',
+                flexWrap: 'wrap',
+              }}
+            >
               <span className="line-pill">
-                Line {activeLineIndex + 1} of {lines.length}
+                Line {displayLineNum} of {lines.length}
               </span>
               <span className="time-pill">
                 {currentLine.formattedStart} → {currentLine.formattedEnd}
@@ -506,7 +481,9 @@ export function ClipodaVideoClipper({
                   border: '1px solid rgba(255, 255, 255, 0.12)',
                 }}
               >
-                <span style={{ fontSize: '11.5px', color: '#94a3b8', fontWeight: '600' }}>Jump to:</span>
+                <span style={{ fontSize: '11.5px', color: '#94a3b8', fontWeight: '600' }}>
+                  Jump to:
+                </span>
                 <select
                   value={activeLineIndex}
                   onChange={(e) => onSelectLine(Number(e.target.value))}
@@ -524,11 +501,14 @@ export function ClipodaVideoClipper({
                   }}
                   title="Jump directly to any line in the script"
                 >
-                  {lines.map((l, idx) => (
-                    <option key={l.id || idx} value={idx}>
-                      Line {idx + 1}: {l.boundClip ? '✓ ' : '○ '} {l.text?.slice(0, 32) || `Line ${idx + 1}`}
-                    </option>
-                  ))}
+                  {lines.map((l, idx) => {
+                    const lNum = (typeof l.index === 'number' && !isNaN(l.index) ? l.index : idx) + 1;
+                    return (
+                      <option key={l.id || idx} value={idx}>
+                        Line {lNum}: {l.boundClip ? '✓ ' : '○ '} {l.text?.slice(0, 32) || `Line ${lNum}`}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
             </div>
@@ -577,6 +557,18 @@ export function ClipodaVideoClipper({
                 <span>Undo Auto-Trim</span>
               </button>
             )}
+
+            {/* Shortcuts Guide Button */}
+            <button
+              type="button"
+              className="action-pill-btn"
+              style={{ color: '#38bdf8', borderColor: 'rgba(56, 189, 248, 0.4)' }}
+              onClick={() => setShowShortcutsModal(true)}
+              title="View Keyboard Shortcuts Guide"
+            >
+              <Keyboard size={13} />
+              <span>Shortcuts</span>
+            </button>
 
             {/* Manual Save Button */}
             {onSaveProject && (
@@ -701,29 +693,6 @@ export function ClipodaVideoClipper({
             >
               {formatSec(currentTime)} / {formatSec(duration)}
             </div>
-
-            {/* Keyboard Shortcuts Hint Bar */}
-            <div
-              style={{
-                position: 'absolute',
-                bottom: '12px',
-                right: '12px',
-                padding: '4px 10px',
-                borderRadius: '6px',
-                background: 'rgba(0, 0, 0, 0.8)',
-                color: '#94a3b8',
-                fontSize: '11px',
-                fontWeight: '500',
-                border: '1px solid rgba(255, 255, 255, 0.1)',
-                display: 'flex',
-                gap: '8px',
-              }}
-            >
-              <span><b style={{ color: '#38bdf8' }}>Ctrl+S</b> Start</span>
-              <span><b style={{ color: '#f85149' }}>Ctrl+E</b> End</span>
-              <span><b style={{ color: '#f0f6fc' }}>←/→</b> ±0.5s</span>
-              <span><b style={{ color: '#a855f7' }}>Ctrl+←/→</b> Line</span>
-            </div>
           </div>
 
           {/* Precision Trimming Timeline Bar */}
@@ -774,7 +743,7 @@ export function ClipodaVideoClipper({
                       fontWeight: '700',
                       border: '1px solid rgba(234, 179, 8, 0.3)',
                     }}
-                    title="Dialogue spoken audio timing in the movie"
+                    title="Movie ke subtitle me ye dialogue kab shuru aur khatam hua"
                   >
                     Dialogue Window: {formatSec(subStartSec)} → {formatSec(subEndSec)} ({dialogueDuration}s)
                   </span>
@@ -887,73 +856,34 @@ export function ClipodaVideoClipper({
               </div>
             </div>
 
-            {/* Easy-Cropping Quick Control Toolbar */}
+            {/* Easy-Cropping Quick Control Toolbar (Clean, No -1/+1 Step Clutter) */}
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 flexWrap: 'wrap',
-                gap: '8px',
+                gap: '12px',
               }}
             >
-              {/* START CUT CONTROLS */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <button
-                  type="button"
-                  className="action-pill-btn"
-                  style={{
-                    color: '#38bdf8',
-                    borderColor: 'rgba(56, 189, 248, 0.4)',
-                    padding: '6px 10px',
-                    fontWeight: '700',
-                  }}
-                  onClick={handleSetStartToCurrent}
-                  title="Set In-Point to current video time (Shortcut: Ctrl + S)"
-                >
-                  <span>Set Start [ (Ctrl+S)</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="step-btn"
-                  style={{ width: '28px', height: '28px', fontSize: '11px' }}
-                  onClick={() => handleNudgeStart(-1)}
-                  title="-1.0 second"
-                >
-                  -1s
-                </button>
-                <button
-                  type="button"
-                  className="step-btn"
-                  style={{ width: '32px', height: '28px', fontSize: '11px' }}
-                  onClick={() => handleNudgeStart(-0.2)}
-                  title="-0.2 seconds"
-                >
-                  -0.2
-                </button>
-                <button
-                  type="button"
-                  className="step-btn"
-                  style={{ width: '32px', height: '28px', fontSize: '11px' }}
-                  onClick={() => handleNudgeStart(0.2)}
-                  title="+0.2 seconds"
-                >
-                  +0.2
-                </button>
-                <button
-                  type="button"
-                  className="step-btn"
-                  style={{ width: '28px', height: '28px', fontSize: '11px' }}
-                  onClick={() => handleNudgeStart(1)}
-                  title="+1.0 second"
-                >
-                  +1s
-                </button>
-              </div>
+              {/* START CUT CONTROL */}
+              <button
+                type="button"
+                className="action-pill-btn"
+                style={{
+                  color: '#38bdf8',
+                  borderColor: 'rgba(56, 189, 248, 0.4)',
+                  padding: '7px 14px',
+                  fontWeight: '700',
+                }}
+                onClick={handleSetStartToCurrent}
+                title="Set In-Point to current video time (Shortcut: Ctrl + S)"
+              >
+                <span>Set Start [ (Ctrl+S)</span>
+              </button>
 
               {/* CENTER PLAYBACK & PREVIEW CONTROLS */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <button
                   type="button"
                   className="action-pill-btn"
@@ -961,7 +891,7 @@ export function ClipodaVideoClipper({
                     color: isPreviewing ? '#ffffff' : '#00e5ff',
                     borderColor: 'rgba(0, 229, 255, 0.5)',
                     background: isPreviewing ? 'rgba(0, 229, 255, 0.25)' : undefined,
-                    padding: '6px 12px',
+                    padding: '7px 14px',
                     fontWeight: '700',
                   }}
                   onClick={handlePreviewClip}
@@ -986,151 +916,209 @@ export function ClipodaVideoClipper({
                   className="action-pill-btn"
                   style={{ color: '#eab308', borderColor: 'rgba(234, 179, 8, 0.4)' }}
                   onClick={handleSnapToSubtitle}
-                  title="Reset In/Out points to the exact dialogue subtitle timing"
+                  title="Trim points ko dialogue ke exact start aur end time par set karta hai"
                 >
                   <Zap size={13} />
                   <span>Snap Dialogue</span>
                 </button>
               </div>
 
-              {/* END CUT CONTROLS */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <button
-                  type="button"
-                  className="step-btn"
-                  style={{ width: '28px', height: '28px', fontSize: '11px' }}
-                  onClick={() => handleNudgeEnd(-1)}
-                  title="-1.0 second"
-                >
-                  -1s
-                </button>
-                <button
-                  type="button"
-                  className="step-btn"
-                  style={{ width: '32px', height: '28px', fontSize: '11px' }}
-                  onClick={() => handleNudgeEnd(-0.2)}
-                  title="-0.2 seconds"
-                >
-                  -0.2
-                </button>
-                <button
-                  type="button"
-                  className="step-btn"
-                  style={{ width: '32px', height: '28px', fontSize: '11px' }}
-                  onClick={() => handleNudgeEnd(0.2)}
-                  title="+0.2 seconds"
-                >
-                  +0.2
-                </button>
-                <button
-                  type="button"
-                  className="step-btn"
-                  style={{ width: '28px', height: '28px', fontSize: '11px' }}
-                  onClick={() => handleNudgeEnd(1)}
-                  title="+1.0 second"
-                >
-                  +1s
-                </button>
-
-                <button
-                  type="button"
-                  className="action-pill-btn"
-                  style={{
-                    color: '#f85149',
-                    borderColor: 'rgba(248, 81, 73, 0.4)',
-                    padding: '6px 10px',
-                    fontWeight: '700',
-                  }}
-                  onClick={handleSetEndToCurrent}
-                  title="Set Out-Point to current video time (Shortcut: Ctrl + E)"
-                >
-                  <span>Set End ] (Ctrl+E)</span>
-                </button>
-              </div>
+              {/* END CUT CONTROL */}
+              <button
+                type="button"
+                className="action-pill-btn"
+                style={{
+                  color: '#f85149',
+                  borderColor: 'rgba(248, 81, 73, 0.4)',
+                  padding: '7px 14px',
+                  fontWeight: '700',
+                }}
+                onClick={handleSetEndToCurrent}
+                title="Set Out-Point to current video time (Shortcut: Ctrl + E)"
+              >
+                <span>Set End ] (Ctrl+E)</span>
+              </button>
             </div>
           </div>
         </div>
 
-        {/* 3. PRIMARY ACTION: LOCK / UNLOCK VIDEO CLIP TO LINE */}
-        <div className="bind-action-row" style={{ marginTop: '14px', display: 'flex', gap: '10px' }}>
+        {/* 3. PRIMARY ACTION: SAME BUTTON LOCK / UNLOCK TOGGLE */}
+        <div style={{ marginTop: '14px' }}>
           <button
             type="button"
             className={`bind-main-btn ${
               isCurrentLineLocked ? 'bind-btn-locked' : 'bind-btn-primary'
             }`}
-            onClick={handleLockClip}
+            onClick={handleToggleLockClip}
             style={{
-              flex: 1,
+              width: '100%',
               background: isCurrentLineLocked
                 ? '#10B981'
                 : 'linear-gradient(135deg, #a855f7, #6366f1)',
             }}
+            title={isCurrentLineLocked ? 'Click to unlock clip (Shortcut: L)' : 'Click to lock clip (Shortcut: L)'}
           >
             {isCurrentLineLocked ? (
               <>
                 <CheckCircle2 size={18} />
                 <span>
-                  ✓ Video Clip Locked ({currentLine.boundClip?.durationSec || clipDuration}s) to Line {activeLineIndex + 1}
+                  ✓ Video Clip Locked ({currentLine.boundClip?.durationSec || clipDuration}s) — Click to Unlock (L)
                 </span>
               </>
             ) : (
               <>
                 <Lock size={18} />
-                <span>Lock Video Clip ({clipDuration}s) to Line {activeLineIndex + 1} (Shortcut: L)</span>
+                <span>Lock Video Clip ({clipDuration}s) to Line {displayLineNum} (Shortcut: L)</span>
               </>
             )}
           </button>
 
-          {/* DEDICATED UNLOCK / REMOVE CLIP BUTTON */}
-          {isCurrentLineLocked && (
-            <button
-              type="button"
-              className="action-pill-btn"
-              onClick={handleUnlockClip}
-              style={{
-                background: 'rgba(239, 68, 68, 0.15)',
-                color: '#ef4444',
-                borderColor: 'rgba(239, 68, 68, 0.4)',
-                padding: '0 18px',
-                fontWeight: '700',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                borderRadius: '10px',
-              }}
-              title="Unlock and remove this clip from Line"
-            >
-              <Trash2 size={16} />
-              <span>Unlock Clip</span>
-            </button>
-          )}
-        </div>
-
-        {/* 4. BOTTOM: Line Navigation */}
-        <div className="line-nav-row" style={{ marginTop: '12px' }}>
-          <button
-            type="button"
-            className="line-nav-btn btn-secondary"
-            disabled={isFirstLine}
-            onClick={() => onSelectLine(activeLineIndex - 1)}
-            title="Shortcut: Ctrl + Left Arrow"
+          {/* VISUAL CONFIRMATION ROW BELOW BUTTON */}
+          <div
+            style={{
+              marginTop: '8px',
+              textAlign: 'center',
+              fontSize: '12.5px',
+              fontWeight: '600',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '6px',
+            }}
           >
-            <ArrowLeft size={16} />
-            <span>Previous Line (Ctrl+←)</span>
-          </button>
-
-          <button
-            type="button"
-            className="line-nav-btn btn-primary"
-            disabled={isLastLine}
-            onClick={() => onSelectLine(activeLineIndex + 1)}
-            title="Shortcut: Ctrl + Right Arrow"
-          >
-            <span>Next Line (Ctrl+→)</span>
-            <ArrowRight size={16} />
-          </button>
+            {isCurrentLineLocked ? (
+              <span style={{ color: '#10b981' }}>
+                ✓ Line {displayLineNum} Locked: [{currentLine.boundClip.formattedStart} → {currentLine.boundClip.formattedEnd}] ({currentLine.boundClip.durationSec}s)
+              </span>
+            ) : (
+              <span style={{ color: '#94a3b8' }}>
+                ○ Line {displayLineNum}: Is line ke liye abhi koi clip lock nahi hui hai (No clip locked)
+              </span>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* 4. KEYBOARD SHORTCUTS MODAL / POPUP */}
+      {showShortcutsModal && (
+        <div
+          className="fullscreen-modal-overlay"
+          style={{ zIndex: 2000 }}
+          onClick={() => setShowShortcutsModal(false)}
+        >
+          <div
+            className="paste-modal-content"
+            style={{
+              maxWidth: '440px',
+              padding: '24px',
+              background: '#0d1117',
+              border: '1px solid #30363d',
+              borderRadius: '16px',
+              textAlign: 'left',
+              boxShadow: '0 20px 50px rgba(0, 0, 0, 0.8)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: '16px',
+                borderBottom: '1px solid #21262d',
+                paddingBottom: '10px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Keyboard size={18} color="#38bdf8" />
+                <h3 style={{ margin: 0, fontSize: '16px', color: '#f0f6fc', fontWeight: '700' }}>
+                  Keyboard Shortcuts Guide
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowShortcutsModal(false)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#8b949e',
+                  cursor: 'pointer',
+                  padding: '4px',
+                }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '13px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: '#c9d1d9' }}>Set Start Time (In-Point)</span>
+                <kbd style={kbdStyle}>Ctrl + S</kbd>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: '#c9d1d9' }}>Set End Time (Out-Point)</span>
+                <kbd style={kbdStyle}>Ctrl + E</kbd>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: '#c9d1d9' }}>Seek Video ±0.5s</span>
+                <div style={{ display: 'flex', gap: '4px' }}>
+                  <kbd style={kbdStyle}>←</kbd>
+                  <kbd style={kbdStyle}>→</kbd>
+                </div>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: '#c9d1d9' }}>Previous / Next Line</span>
+                <div style={{ display: 'flex', gap: '4px' }}>
+                  <kbd style={kbdStyle}>Ctrl + ←</kbd>
+                  <kbd style={kbdStyle}>Ctrl + →</kbd>
+                </div>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: '#c9d1d9' }}>Play / Pause Video</span>
+                <kbd style={kbdStyle}>Space</kbd>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: '#c9d1d9' }}>Preview Selected Clip</span>
+                <kbd style={kbdStyle}>P</kbd>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: '#c9d1d9' }}>Lock / Unlock Clip to Line</span>
+                <kbd style={kbdStyle}>L</kbd>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowShortcutsModal(false)}
+              style={{
+                marginTop: '18px',
+                width: '100%',
+                padding: '8px',
+                background: '#21262d',
+                color: '#f0f6fc',
+                border: '1px solid #30363d',
+                borderRadius: '8px',
+                fontWeight: '600',
+                cursor: 'pointer',
+              }}
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
+
+const kbdStyle = {
+  background: '#161b22',
+  border: '1px solid #30363d',
+  borderRadius: '6px',
+  padding: '3px 8px',
+  fontSize: '12px',
+  fontFamily: 'monospace',
+  color: '#58a6ff',
+  fontWeight: '700',
+  boxShadow: '0 1px 3px rgba(0, 0, 0, 0.4)',
+};
