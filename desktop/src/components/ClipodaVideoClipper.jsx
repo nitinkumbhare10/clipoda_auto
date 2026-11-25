@@ -371,8 +371,36 @@ export function ClipodaVideoClipper({
         }
       }
     } else {
-      // Pick clip that matches subtitle dialogue start
-      const targetClipIdx = Math.max(0, Math.floor(subStartSec / (segmentDuration || 10)));
+      // Determine default clip for this unbound line:
+      // Follow the user's sequential workflow: pick (previous line's highest clip index + 1)
+      let suggestedClipIdx = -1;
+      for (let pIdx = activeLineIndex - 1; pIdx >= 0; pIdx--) {
+        const pLine = lines[pIdx];
+        if (pLine && pLine.boundClip) {
+          if (Array.isArray(pLine.boundClip.segments) && pLine.boundClip.segments.length > 0) {
+            const maxSegClipIdx = Math.max(
+              ...pLine.boundClip.segments.map((s) => {
+                if (s.clipNumber != null) return s.clipNumber - 1;
+                return Math.floor(s.startSec / (segmentDuration || 10));
+              })
+            );
+            suggestedClipIdx = maxSegClipIdx + 1;
+          } else {
+            const pStart = pLine.boundClip.startSec || 0;
+            suggestedClipIdx = Math.floor(pStart / (segmentDuration || 10)) + 1;
+          }
+          break;
+        }
+      }
+
+      if (suggestedClipIdx < 0) {
+        // If no prior line is locked yet, fallback to subtitle dialogue start (or clip 0)
+        suggestedClipIdx = Math.max(0, Math.floor(subStartSec / (segmentDuration || 10)));
+      }
+
+      const maxAvailable = Math.max(0, (movieSlices.length || 1) - 1);
+      const targetClipIdx = Math.min(suggestedClipIdx, maxAvailable);
+
       setActiveClipIndex(targetClipIdx);
       const start = targetClipIdx * (segmentDuration || 10);
       const end = start + (segmentDuration || 10);
@@ -383,7 +411,7 @@ export function ClipodaVideoClipper({
         videoRef.current.currentTime = start;
       }
     }
-  }, [activeLineIndex, currentLine?.id, subStartSec, segmentDuration]);
+  }, [activeLineIndex, currentLine?.id, subStartSec, segmentDuration, lines, movieSlices.length]);
 
   // When activeClip changes (via navigation or selector), snap primary trim points
   const handleSelectClipIndex = useCallback((newIdx) => {
@@ -702,6 +730,65 @@ export function ClipodaVideoClipper({
         </div>
       )}
 
+      {/* INLINE REAL-TIME EXPORT PROGRESS BANNER */}
+      {isExporting && (
+        <div
+          style={{
+            marginBottom: '14px',
+            padding: '16px 20px',
+            background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.22), rgba(0, 229, 255, 0.22))',
+            border: '1px solid rgba(0, 229, 255, 0.45)',
+            borderRadius: '12px',
+            boxShadow: '0 8px 30px rgba(0, 0, 0, 0.4)',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Loader2 size={18} color="#00e5ff" className="spin" />
+              <span style={{ fontSize: '14px', fontWeight: '700', color: '#f0f6fc' }}>
+                Exporting Video Clips ({exportProgress?.percent != null ? `${exportProgress.percent}%` : '0%'})
+              </span>
+            </div>
+            <span style={{ fontSize: '13px', fontWeight: '700', color: '#00e5ff' }}>
+              {exportProgress?.current != null && exportProgress?.total != null
+                ? `Clip ${exportProgress.current} of ${exportProgress.total}`
+                : 'Processing...'}
+            </span>
+          </div>
+
+          <div
+            style={{
+              width: '100%',
+              height: '10px',
+              background: 'rgba(0, 0, 0, 0.5)',
+              borderRadius: '5px',
+              overflow: 'hidden',
+              border: '1px solid rgba(255, 255, 255, 0.15)',
+            }}
+          >
+            <div
+              style={{
+                height: '100%',
+                width: `${exportProgress?.percent || 0}%`,
+                background: 'linear-gradient(90deg, #a855f7, #00e5ff)',
+                borderRadius: '5px',
+                transition: 'width 0.2s ease-out',
+                boxShadow: '0 0 12px rgba(0, 229, 255, 0.8)',
+              }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px', fontSize: '12px', color: '#94a3b8', fontWeight: '500' }}>
+            <span>{exportProgress?.status || 'Cutting video clips...'}</span>
+            {exportProgress?.fileName && (
+              <span style={{ color: '#c084fc', fontFamily: 'monospace', fontWeight: '700' }}>
+                File: {exportProgress.fileName}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* 1. TOP HEADER & TOOLBAR (No Video Name, No Auto-Saved text, Clean UI) */}
       <div className="viewer-header-card">
         <div className="header-meta-row" style={{ alignItems: 'center' }}>
@@ -780,8 +867,8 @@ export function ClipodaVideoClipper({
               onClick={onExportVideoClips}
               title="Cut and export all locked clips as sequential MP4 files (1.mp4, 2.mp4...)"
             >
-              <Scissors size={14} />
-              <span>Export Video Clips ({boundCount}/{lines.length})</span>
+              {isExporting ? <Loader2 size={14} className="spin" /> : <Scissors size={14} />}
+              <span>{isExporting ? `Exporting (${exportProgress?.percent || 0}%)...` : `Export Video Clips (${boundCount}/${lines.length})`}</span>
             </button>
 
             {/* Auto-Trim All Button */}

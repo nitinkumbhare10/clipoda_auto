@@ -724,38 +724,51 @@ export default function App() {
 
       {/* Video Clips Export Loading Modal with Real-Time Progress Bar */}
       {isExportingClips && (
-        <div className="fullscreen-modal-overlay" style={{ zIndex: 1200 }}>
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(5, 8, 16, 0.72)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 9999,
+          }}
+        >
           <div
-            className="paste-modal-content"
             style={{
-              maxWidth: '460px',
+              width: '100%',
+              maxWidth: '480px',
+              margin: '0 20px',
               textAlign: 'center',
-              padding: '30px 24px',
+              padding: '32px 28px',
               background: '#0d1117',
-              border: '1px solid #30363d',
+              border: '1px solid rgba(0, 229, 255, 0.3)',
               borderRadius: '16px',
-              boxShadow: '0 20px 50px rgba(0, 0, 0, 0.7)',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.85)',
             }}
           >
             <Loader2
-              size={38}
-              color="#c084fc"
+              size={40}
+              color="#00e5ff"
               className="spin"
               style={{ margin: '0 auto 16px auto', display: 'block' }}
             />
-            <h3 style={{ fontSize: '17px', fontWeight: '700', color: '#f0f6fc', margin: '0 0 10px 0' }}>
-              Exporting Video Clips ({exportClipsProgress?.percent != null ? `${exportClipsProgress.percent}%` : '...'})
+            <h3 style={{ fontSize: '18px', fontWeight: '700', color: '#f0f6fc', margin: '0 0 10px 0' }}>
+              Exporting Video Clips ({exportClipsProgress?.percent != null ? `${exportClipsProgress.percent}%` : '0%'})
             </h3>
 
             {/* Real-time Progress Bar */}
             <div
               style={{
                 width: '100%',
-                height: '10px',
+                height: '12px',
                 background: '#161b22',
-                borderRadius: '5px',
+                borderRadius: '6px',
                 overflow: 'hidden',
-                margin: '16px 0 12px 0',
+                margin: '18px 0 14px 0',
                 border: '1px solid #30363d',
               }}
             >
@@ -764,9 +777,9 @@ export default function App() {
                   height: '100%',
                   width: `${exportClipsProgress?.percent || 0}%`,
                   background: 'linear-gradient(90deg, #a855f7, #00e5ff)',
-                  borderRadius: '5px',
+                  borderRadius: '6px',
                   transition: 'width 0.25s ease-out',
-                  boxShadow: '0 0 10px rgba(168, 85, 247, 0.6)',
+                  boxShadow: '0 0 14px rgba(0, 229, 255, 0.8)',
                 }}
               />
             </div>
@@ -775,9 +788,9 @@ export default function App() {
               style={{
                 display: 'flex',
                 justifyContent: 'space-between',
-                fontSize: '12px',
+                fontSize: '13px',
                 color: '#8b949e',
-                marginBottom: '8px',
+                marginBottom: '10px',
                 fontWeight: '600',
               }}
             >
