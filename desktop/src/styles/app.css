@@ -2296,3 +2296,106 @@ body {
   align-items: center;
 }
 
+/* Video Editor Dual-Handle Trimmer Slider */
+.clip-editor-card {
+  background: #0d1117;
+  border: 1px solid #21262d;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-top: 10px;
+  transition: all 0.2s ease;
+}
+
+.clip-editor-card.card-active {
+  border-color: rgba(168, 85, 247, 0.5);
+  box-shadow: 0 0 15px rgba(168, 85, 247, 0.15);
+}
+
+.trimmer-track-wrap {
+  position: relative;
+  height: 44px;
+  background: #11151c;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  overflow: visible;
+  cursor: pointer;
+  user-select: none;
+}
+
+.trimmer-dimmed-left,
+.trimmer-dimmed-right {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.65);
+  z-index: 1;
+  pointer-events: none;
+}
+
+.trimmer-active-span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.25), rgba(168, 85, 247, 0.35));
+  border-top: 2px solid #a855f7;
+  border-bottom: 2px solid #a855f7;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.trimmer-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ew-resize;
+  z-index: 4;
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.5);
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.trimmer-handle-left {
+  background: #38bdf8;
+  border-radius: 6px 0 0 6px;
+  transform: translateX(-100%);
+}
+
+.trimmer-handle-left:hover,
+.trimmer-handle-left.handle-dragging {
+  background: #7dd3fc;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.8);
+}
+
+.trimmer-handle-right {
+  background: #f85149;
+  border-radius: 0 6px 6px 0;
+}
+
+.trimmer-handle-right:hover,
+.trimmer-handle-right.handle-dragging {
+  background: #fca5a5;
+  box-shadow: 0 0 10px rgba(248, 81, 73, 0.8);
+}
+
+.trimmer-handle-grip {
+  width: 2px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.9);
+  border-radius: 1px;
+}
+
+.trimmer-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #ffffff;
+  box-shadow: 0 0 8px #ffffff;
+  z-index: 5;
+  pointer-events: none;
+}
+
+
