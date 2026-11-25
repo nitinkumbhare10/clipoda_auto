@@ -130,56 +130,38 @@ function runFfmpeg(args) {
   });
 }
 
-// Trim a single video clip using FFmpeg
+// Trim a single video clip using FFmpeg (frame-accurate)
 ipcMain.handle('ffmpeg:trimClip', async (event, { videoPath, startSec, endSec, outputPath }) => {
   try {
     if (!fs.existsSync(videoPath)) {
       return { success: false, error: 'Video file not found: ' + videoPath };
     }
 
-    const duration = Math.max(0.1, endSec - startSec);
+    const duration = Math.max(0.1, endSec - startSec).toFixed(2);
 
-    // 1. Try fast stream-copy first (instant, 0% CPU loss)
-    try {
-      await runFfmpeg([
-        '-y',
-        '-ss',
-        startSec.toString(),
-        '-to',
-        endSec.toString(),
-        '-i',
-        videoPath,
-        '-c',
-        'copy',
-        '-avoid_negative_ts',
-        'make_zero',
-        outputPath,
-      ]);
-      return { success: true, outputPath };
-    } catch {
-      // 2. Fallback to ultrafast H.264 encode if stream copy fails on keyframes
-      await runFfmpeg([
-        '-y',
-        '-ss',
-        startSec.toString(),
-        '-t',
-        duration.toString(),
-        '-i',
-        videoPath,
-        '-c:v',
-        'libx264',
-        '-preset',
-        'ultrafast',
-        '-crf',
-        '19',
-        '-c:a',
-        'aac',
-        '-b:a',
-        '192k',
-        outputPath,
-      ]);
-      return { success: true, outputPath };
-    }
+    // Frame-accurate decode and fast encode (libx264 ultrafast)
+    // Strictly cuts exact duration without GOP/keyframe snapping
+    await runFfmpeg([
+      '-y',
+      '-ss',
+      startSec.toString(),
+      '-i',
+      videoPath,
+      '-t',
+      duration.toString(),
+      '-c:v',
+      'libx264',
+      '-preset',
+      'ultrafast',
+      '-crf',
+      '18',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+      outputPath,
+    ]);
+    return { success: true, outputPath };
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -236,30 +218,27 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
             const segTempPath = path.join(outputDir, `_temp_${clipNumber}_part${sIdx + 1}.mp4`);
             tempSegmentFiles.push(segTempPath);
 
-            // Cut segment
-            try {
-              await runFfmpeg([
-                '-y',
-                '-ss', segStart.toString(),
-                '-to', segEnd.toString(),
-                '-i', videoPath,
-                '-c', 'copy',
-                '-avoid_negative_ts', 'make_zero',
-                segTempPath,
-              ]);
-            } catch {
-              await runFfmpeg([
-                '-y',
-                '-ss', segStart.toString(),
-                '-t', segDur.toString(),
-                '-i', videoPath,
-                '-c:v', 'libx264',
-                '-preset', 'ultrafast',
-                '-crf', '19',
-                '-c:a', 'aac',
-                segTempPath,
-              ]);
-            }
+            // Cut segment with exact frame accuracy
+            await runFfmpeg([
+              '-y',
+              '-ss',
+              segStart.toString(),
+              '-i',
+              videoPath,
+              '-t',
+              segDur.toString(),
+              '-c:v',
+              'libx264',
+              '-preset',
+              'ultrafast',
+              '-crf',
+              '18',
+              '-c:a',
+              'aac',
+              '-b:a',
+              '192k',
+              segTempPath,
+            ]);
           }
 
           // Write concat list
@@ -268,26 +247,39 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
             .join('\n');
           fs.writeFileSync(concatListPath, listContent, 'utf8');
 
-          // Concat segments together
+          // Concat segments together (instant stream-copy since all parts share identical ultrafast h264/aac parameters)
           try {
             await runFfmpeg([
               '-y',
-              '-f', 'concat',
-              '-safe', '0',
-              '-i', concatListPath,
-              '-c', 'copy',
+              '-f',
+              'concat',
+              '-safe',
+              '0',
+              '-i',
+              concatListPath,
+              '-c',
+              'copy',
               outputPath,
             ]);
           } catch {
             await runFfmpeg([
               '-y',
-              '-f', 'concat',
-              '-safe', '0',
-              '-i', concatListPath,
-              '-c:v', 'libx264',
-              '-preset', 'ultrafast',
-              '-crf', '19',
-              '-c:a', 'aac',
+              '-f',
+              'concat',
+              '-safe',
+              '0',
+              '-i',
+              concatListPath,
+              '-c:v',
+              'libx264',
+              '-preset',
+              'ultrafast',
+              '-crf',
+              '18',
+              '-c:a',
+              'aac',
+              '-b:a',
+              '192k',
               outputPath,
             ]);
           }
@@ -313,43 +305,28 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
         manifestLines.push(`Line: "${clip.lineText || ''}"`);
         manifestLines.push('');
       } else {
-        // Single segment trim (fast stream copy with encode fallback)
-        try {
-          await runFfmpeg([
-            '-y',
-            '-ss',
-            startSec.toString(),
-            '-to',
-            endSec.toString(),
-            '-i',
-            videoPath,
-            '-c',
-            'copy',
-            '-avoid_negative_ts',
-            'make_zero',
-            outputPath,
-          ]);
-        } catch {
-          // Fallback to ultrafast re-encode
-          await runFfmpeg([
-            '-y',
-            '-ss',
-            startSec.toString(),
-            '-t',
-            durSec.toString(),
-            '-i',
-            videoPath,
-            '-c:v',
-            'libx264',
-            '-preset',
-            'ultrafast',
-            '-crf',
-            '19',
-            '-c:a',
-            'aac',
-            outputPath,
-          ]);
-        }
+        // Single segment trim: frame-accurate decode and ultrafast encode
+        // Strictly cuts exact durSec duration without GOP / keyframe snapping
+        await runFfmpeg([
+          '-y',
+          '-ss',
+          startSec.toString(),
+          '-i',
+          videoPath,
+          '-t',
+          durSec.toString(),
+          '-c:v',
+          'libx264',
+          '-preset',
+          'ultrafast',
+          '-crf',
+          '18',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '192k',
+          outputPath,
+        ]);
 
         manifestLines.push(
           `Clip ${clipNumber} (${fileName}): [${clip.formattedStart || startSec} -> ${clip.formattedEnd || endSec}] (${durSec}s)`

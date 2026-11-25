@@ -386,7 +386,7 @@ export function ClipodaVideoClipper({
   }, [activeLineIndex, currentLine?.id, subStartSec, segmentDuration]);
 
   // When activeClip changes (via navigation or selector), snap primary trim points
-  const handleSelectClipIndex = (newIdx) => {
+  const handleSelectClipIndex = useCallback((newIdx) => {
     if (newIdx < 0 || newIdx >= (movieSlices.length || 1)) return;
     setActiveClipIndex(newIdx);
     const slice = movieSlices[newIdx];
@@ -398,7 +398,7 @@ export function ClipodaVideoClipper({
       }
       showConfirmationToast(`Switched to Clip #${slice.clipNumber}`, 'info');
     }
-  };
+  }, [movieSlices, showConfirmationToast]);
 
   // Track playback time and loop check within active clip
   const handleTimeUpdate = () => {
@@ -607,19 +607,13 @@ export function ClipodaVideoClipper({
 
       if (!isCtrl && e.key === 'ArrowLeft') {
         e.preventDefault();
-        if (videoRef.current) {
-          const t = Math.max(activeClip.startSec, videoRef.current.currentTime - 0.5);
-          videoRef.current.currentTime = t;
-        }
+        handleSelectClipIndex(activeClipIndex - 1);
         return;
       }
 
       if (!isCtrl && e.key === 'ArrowRight') {
         e.preventDefault();
-        if (videoRef.current) {
-          const t = Math.min(activeClip.endSec, videoRef.current.currentTime + 0.5);
-          videoRef.current.currentTime = t;
-        }
+        handleSelectClipIndex(activeClipIndex + 1);
         return;
       }
 
@@ -647,7 +641,8 @@ export function ClipodaVideoClipper({
   }, [
     activeLineIndex,
     lines.length,
-    activeClip,
+    activeClipIndex,
+    handleSelectClipIndex,
     isPlaying,
     isCurrentLineLocked,
     displayLineNum,
@@ -843,11 +838,6 @@ export function ClipodaVideoClipper({
             )}
           </div>
         </div>
-
-        {/* Dialogue Card */}
-        <p className="dialogue-text" style={{ margin: '10px 0 0 0' }}>
-          "{currentLine.text}"
-        </p>
       </div>
 
       {/* 2. CENTER: Clip-Centric Video Editor Player */}
@@ -1119,6 +1109,43 @@ export function ClipodaVideoClipper({
           ))}
         </div>
 
+        {/* SCRIPT DIALOGUE CARD (Positioned BELOW the video player & trimmers) */}
+        <div
+          style={{
+            marginTop: '14px',
+            padding: '14px 18px',
+            background: 'rgba(255, 255, 255, 0.04)',
+            borderRadius: '12px',
+            border: '1px solid rgba(255, 255, 255, 0.1)',
+            textAlign: 'center',
+          }}
+        >
+          <div
+            style={{
+              fontSize: '11px',
+              color: '#38bdf8',
+              textTransform: 'uppercase',
+              letterSpacing: '0.8px',
+              marginBottom: '6px',
+              fontWeight: '700',
+            }}
+          >
+            Script Line {displayLineNum} Dialogue
+          </div>
+          <p
+            className="dialogue-text"
+            style={{
+              margin: 0,
+              fontSize: '15px',
+              color: '#f0f6fc',
+              fontWeight: '600',
+              lineHeight: '1.5',
+            }}
+          >
+            "{currentLine.text}"
+          </p>
+        </div>
+
         {/* 4. PRIMARY ACTION: LOCK / UNLOCK TOGGLE BUTTON */}
         <div style={{ marginTop: '14px' }}>
           <button
@@ -1346,7 +1373,7 @@ export function ClipodaVideoClipper({
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '13px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ color: '#c9d1d9' }}>Seek Video ±0.5s</span>
+                <span style={{ color: '#c9d1d9' }}>Previous / Next Clip</span>
                 <div style={{ display: 'flex', gap: '4px' }}>
                   <kbd style={kbdStyle}>←</kbd>
                   <kbd style={kbdStyle}>→</kbd>
