@@ -27,7 +27,7 @@ export function VideoPickerCard({
   onOpenPasteModal,
   fps,
   onChangeFps,
-  segmentDuration = 10,
+  segmentDuration = 5,
   onChangeSegmentDuration,
   isProcessing,
   processProgress,
@@ -40,8 +40,8 @@ export function VideoPickerCard({
 
   const validateAndSetSubtitle = (name, text, size = 0) => {
     if (!text) return;
-    if (size > 5 * 1024 * 1024 || text.length > 5 * 1024 * 1024) {
-      alert(`The selected file "${name}" is too large (${(Math.max(size, text.length) / (1024 * 1024)).toFixed(1)} MB).\n\nSubtitle and script files must be text (SRT, VTT, or TXT). If this is an audio file (like WAV) or video file, please select a text script instead.`);
+    if (size > 200 * 1024 * 1024 || text.length > 200 * 1024 * 1024) {
+      alert(`The selected file "${name}" is too large (${(Math.max(size, text.length) / (1024 * 1024)).toFixed(1)} MB).\n\nMaximum allowed size for subtitle/script files is 200 MB.`);
       return;
     }
     const sample = text.slice(0, 512);
@@ -61,8 +61,8 @@ export function VideoPickerCard({
   const handleSubtitleFileChange = (e) => {
     if (e.target.files && e.target.files.length > 0) {
       const file = e.target.files[0];
-      if (file.size > 5 * 1024 * 1024) {
-        alert(`The selected file "${file.name}" is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Subtitle/script files must be text.`);
+      if (file.size > 200 * 1024 * 1024) {
+        alert(`The selected file "${file.name}" is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Subtitle/script files must be text up to 200 MB.`);
         return;
       }
       const reader = new FileReader();
@@ -112,8 +112,8 @@ export function VideoPickerCard({
         if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'flv'].includes(ext)) {
           onSelectVideo(file);
         } else if (['srt', 'vtt', 'txt'].includes(ext)) {
-          if (file.size > 5 * 1024 * 1024) {
-            alert(`The dropped file "${file.name}" is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Subtitle/script files must be text.`);
+          if (file.size > 200 * 1024 * 1024) {
+            alert(`The dropped file "${file.name}" is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Subtitle/script files must be up to 200 MB.`);
             continue;
           }
           const reader = new FileReader();

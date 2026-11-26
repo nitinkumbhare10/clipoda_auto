@@ -57,9 +57,9 @@ export class SubtitleParser {
   static parse(content, videoDurationMs = 0) {
     if (!content || typeof content !== 'string') return [];
 
-    // Safety Guard: Reject oversized strings (> 5MB) or binary files (e.g. accidental WAV/media file)
-    if (content.length > 5 * 1024 * 1024) {
-      console.warn('SubtitleParser: Content exceeds 5MB, possible binary file.');
+    // Safety Guard: Reject oversized strings (> 200MB) or binary files (e.g. accidental WAV/media file)
+    if (content.length > 200 * 1024 * 1024) {
+      console.warn('SubtitleParser: Content exceeds 200MB, rejected.');
       return [];
     }
 

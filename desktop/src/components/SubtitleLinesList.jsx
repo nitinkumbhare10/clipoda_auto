@@ -59,10 +59,23 @@ export function SubtitleLinesList({
           const hasClip = !!item.boundClip;
           const isBound = hasFrame || hasClip;
 
-          return (
+            return (
             <div
               key={item.id || `line_${lineIdx}`}
               className={`line-card-item ${isSelected ? 'line-card-selected' : ''}`}
+              style={{
+                border: hasClip
+                  ? isSelected
+                    ? '1.5px solid #10b981'
+                    : '1px solid rgba(16, 185, 129, 0.5)'
+                  : undefined,
+                background: hasClip
+                  ? isSelected
+                    ? 'rgba(16, 185, 129, 0.18)'
+                    : 'rgba(16, 185, 129, 0.08)'
+                  : undefined,
+                transition: 'all 0.2s ease',
+              }}
               onClick={() => onSelectLine(lineIdx)}
             >
               {/* Thumbnail of bound frame or Clip Icon */}
@@ -77,12 +90,12 @@ export function SubtitleLinesList({
                   <div
                     className="line-card-thumb-empty"
                     style={{
-                      background: 'rgba(168, 85, 247, 0.15)',
-                      color: '#c084fc',
-                      borderColor: 'rgba(168, 85, 247, 0.3)',
+                      background: 'rgba(16, 185, 129, 0.2)',
+                      color: '#10b981',
+                      borderColor: 'rgba(16, 185, 129, 0.5)',
                     }}
                   >
-                    <Film size={20} />
+                    <CheckCircle2 size={20} />
                   </div>
                 ) : (
                   <div className="line-card-thumb-empty">
@@ -99,7 +112,7 @@ export function SubtitleLinesList({
                 {hasClip && (
                   <div
                     className="line-card-thumb-badge"
-                    style={{ background: '#a855f7' }}
+                    style={{ background: '#10b981' }}
                   >
                     <span>{item.boundClip.durationSec}s</span>
                   </div>
@@ -109,7 +122,10 @@ export function SubtitleLinesList({
               {/* Line info */}
               <div className="line-card-body">
                 <div className="line-card-top">
-                  <span className={`line-num-badge ${isSelected ? 'badge-selected' : ''}`}>
+                  <span
+                    className={`line-num-badge ${isSelected ? 'badge-selected' : ''}`}
+                    style={hasClip ? { background: '#10b981', color: '#ffffff' } : undefined}
+                  >
                     Line {lineNum}
                   </span>
 
@@ -117,13 +133,14 @@ export function SubtitleLinesList({
                     <span
                       className="line-bound-pill"
                       style={{
-                        background: 'rgba(168, 85, 247, 0.2)',
-                        color: '#c084fc',
-                        borderColor: 'rgba(168, 85, 247, 0.4)',
+                        background: 'rgba(16, 185, 129, 0.22)',
+                        color: '#10b981',
+                        borderColor: 'rgba(16, 185, 129, 0.5)',
+                        fontWeight: '700',
                       }}
                     >
-                      <CheckCircle2 size={12} />
-                      Clip {item.boundClip.durationSec}s
+                      <CheckCircle2 size={13} />
+                      Clip {item.boundClip.durationSec}s Locked
                     </span>
                   ) : hasFrame ? (
                     <span className="line-bound-pill">
@@ -137,7 +154,17 @@ export function SubtitleLinesList({
                   )}
                 </div>
 
-                <p className="line-card-text">"{item.text}"</p>
+                <p
+                  className="line-card-text"
+                  style={{
+                    fontSize: '15px',
+                    lineHeight: '1.5',
+                    color: hasClip ? '#ecfdf5' : '#f0f6fc',
+                    fontWeight: '500',
+                  }}
+                >
+                  "{item.text}"
+                </p>
               </div>
             </div>
           );

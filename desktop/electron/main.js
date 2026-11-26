@@ -89,11 +89,11 @@ ipcMain.handle('dialog:openSubtitle', async () => {
     const name = path.basename(filePath);
     const stats = fs.statSync(filePath);
     
-    // Safety check 1: File size (Text scripts are rarely > 5MB)
-    if (stats.size > 5 * 1024 * 1024) {
+    // Safety check 1: File size (Allow subtitles/scripts up to 200 MB)
+    if (stats.size > 200 * 1024 * 1024) {
       const sizeMB = (stats.size / (1024 * 1024)).toFixed(1);
       return {
-        error: `Selected file "${name}" is too large (${sizeMB} MB). Subtitle/script files must be text files (SRT, VTT, or TXT). If this is a WAV/audio or movie file, please select a text script instead.`,
+        error: `Selected file "${name}" is too large (${sizeMB} MB). Maximum allowed size for subtitle/script files is 200 MB.`,
       };
     }
 

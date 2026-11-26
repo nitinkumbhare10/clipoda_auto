@@ -32,7 +32,7 @@ export default function App() {
 
   // Stepper fps (1 to 5, default 2)
   const [fps, setFps] = useState(2);
-  const [segmentDuration, setSegmentDuration] = useState(10); // Equal chunk slice duration in seconds (default 10s)
+  const [segmentDuration, setSegmentDuration] = useState(5); // Equal chunk slice duration in seconds (default 5s)
 
   // Processing state
   const [isProcessing, setIsProcessing] = useState(false);
@@ -150,7 +150,7 @@ export default function App() {
       return;
     }
 
-    const chosenDuration = customDuration || segmentDuration || 10;
+    const chosenDuration = customDuration || segmentDuration || 5;
     setIsPreparingClipper(true);
     setClipperPrepProgress({
       percent: 15,
@@ -739,7 +739,7 @@ export default function App() {
               project={project}
               lines={project.lines}
               activeLineIndex={activeLineIndex}
-              segmentDuration={project.segmentDuration || segmentDuration || 10}
+              segmentDuration={project.segmentDuration || segmentDuration || 5}
               onChangeSegmentDuration={(newDur) => {
                 const updated = { ...project, segmentDuration: newDur };
                 setProject(updated);
