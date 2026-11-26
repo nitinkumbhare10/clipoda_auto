@@ -3,8 +3,6 @@ const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
 
-// Disable buggy hardware video decoding on Linux / Windows to prevent frozen initial frames on seek
-app.commandLine.appendSwitch('disable-accelerated-video-decode');
 
 let mainWindow = null;
 

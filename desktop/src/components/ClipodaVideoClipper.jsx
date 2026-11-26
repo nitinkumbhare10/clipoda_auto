@@ -381,6 +381,7 @@ export function ClipodaVideoClipper({
         if (videoRef.current) {
           videoRef.current.currentTime = first.startSec;
         }
+        setCurrentTime(first.startSec);
       } else {
         const s = currentLine.boundClip.startSec;
         const e = currentLine.boundClip.endSec;
@@ -392,6 +393,7 @@ export function ClipodaVideoClipper({
         if (videoRef.current) {
           videoRef.current.currentTime = s;
         }
+        setCurrentTime(s);
       }
     } else {
       // Determine default clip for this unbound line:
@@ -433,8 +435,61 @@ export function ClipodaVideoClipper({
       if (videoRef.current) {
         videoRef.current.currentTime = start;
       }
+      setCurrentTime(start);
     }
   }, [activeLineIndex, currentLine?.id, subStartSec, segmentDuration, lines, movieSlices.length]);
+
+  // Frame-accurate seek & play helper that waits for video decoder readyState & seeked event
+  // to avoid dropped initial frames or 2-3 second visual delays
+  const seekAndPlay = useCallback((targetTime, onPlaybackStarted) => {
+    if (!videoRef.current) return;
+    const vid = videoRef.current;
+
+    const startPlayback = () => {
+      vid
+        .play()
+        .then(() => {
+          setIsPlaying(true);
+          if (onPlaybackStarted) onPlaybackStarted();
+        })
+        .catch((err) => {
+          console.warn('Playback interrupted:', err);
+        });
+    };
+
+    // If playhead is already virtually at target time and decoder is not seeking
+    if (Math.abs(vid.currentTime - targetTime) < 0.04 && !vid.seeking) {
+      startPlayback();
+      return;
+    }
+
+    // Always pause first during seek so playback clock does NOT advance before frames decode
+    vid.pause();
+    setIsPlaying(false);
+
+    let finished = false;
+    let timerId = null;
+
+    const onSeeked = () => {
+      if (finished) return;
+      finished = true;
+      vid.removeEventListener('seeked', onSeeked);
+      if (timerId) clearTimeout(timerId);
+      startPlayback();
+    };
+
+    vid.addEventListener('seeked', onSeeked, { once: true });
+    // Safety fallback in case seeked doesn't fire or completes synchronously
+    timerId = setTimeout(() => {
+      if (finished) return;
+      finished = true;
+      vid.removeEventListener('seeked', onSeeked);
+      startPlayback();
+    }, 250);
+
+    vid.currentTime = targetTime;
+    setCurrentTime(targetTime);
+  }, []);
 
   // When activeClip changes (via navigation or selector), snap primary trim points
   const handleSelectClipIndex = useCallback((newIdx) => {
@@ -444,9 +499,10 @@ export function ClipodaVideoClipper({
     if (slice) {
       setPrimaryTrimStart(slice.startSec);
       setPrimaryTrimEnd(slice.endSec);
+      setCurrentTime(slice.startSec);
       if (videoRef.current) {
         videoRef.current.pause();
-        if (Math.abs(videoRef.current.currentTime - slice.startSec) > 0.05) {
+        if (Math.abs(videoRef.current.currentTime - slice.startSec) > 0.04) {
           videoRef.current.currentTime = slice.startSec;
         }
       }
@@ -478,11 +534,11 @@ export function ClipodaVideoClipper({
     // Normal Playback Mode: STRICT boundary clamp (never overflow past selected duration!)
     if (t >= primaryTrimEnd) {
       if (isLoopingClip) {
-        videoRef.current.currentTime = primaryTrimStart;
-        videoRef.current.play().catch(() => {});
+        seekAndPlay(primaryTrimStart);
       } else {
         videoRef.current.pause();
         videoRef.current.currentTime = primaryTrimEnd;
+        setCurrentTime(primaryTrimEnd);
         setIsPlaying(false);
       }
     }
@@ -513,10 +569,10 @@ export function ClipodaVideoClipper({
         vid.currentTime >= primaryTrimEnd ||
         vid.currentTime < primaryTrimStart - 0.05
       ) {
-        vid.currentTime = primaryTrimStart;
+        seekAndPlay(primaryTrimStart);
+      } else {
+        seekAndPlay(vid.currentTime);
       }
-      vid.play().catch(() => {});
-      setIsPlaying(true);
     }
   };
 
@@ -548,6 +604,7 @@ export function ClipodaVideoClipper({
       if (videoRef.current) {
         videoRef.current.pause();
         videoRef.current.currentTime = segmentsToPlay[0].startSec;
+        setCurrentTime(segmentsToPlay[0].startSec);
       }
       setIsPlaying(false);
       setIsPreviewing(false);
@@ -574,30 +631,25 @@ export function ClipodaVideoClipper({
         advance: advanceToNextPart,
       };
 
-      if (videoRef.current) {
-        const vid = videoRef.current;
-        // Avoid redundant seek if playhead is already at the part's start
-        if (Math.abs(vid.currentTime - activePart.startSec) > 0.08) {
-          vid.currentTime = activePart.startSec;
-        }
-        vid.play().catch(() => {});
-        setIsPlaying(true);
-        setIsPreviewing(true);
-      }
-
       if (previewTimerRef.current) {
         clearInterval(previewTimerRef.current);
+        previewTimerRef.current = null;
       }
 
-      previewTimerRef.current = setInterval(() => {
-        if (!videoRef.current) {
-          stopPreview();
-          return;
-        }
-        if (videoRef.current.currentTime >= activePart.endSec) {
-          advanceToNextPart();
-        }
-      }, 25);
+      // Seek precisely to activePart.startSec and start playback only after frame is decoded!
+      seekAndPlay(activePart.startSec, () => {
+        setIsPreviewing(true);
+        if (previewTimerRef.current) clearInterval(previewTimerRef.current);
+        previewTimerRef.current = setInterval(() => {
+          if (!videoRef.current) {
+            stopPreview();
+            return;
+          }
+          if (videoRef.current.currentTime >= activePart.endSec) {
+            advanceToNextPart();
+          }
+        }, 25);
+      });
     };
 
     const totalDur = segmentsToPlay.reduce((acc, p) => acc + (p.endSec - p.startSec), 0).toFixed(1);
@@ -1024,6 +1076,7 @@ export function ClipodaVideoClipper({
             }}
             onSeek={(t) => {
               if (videoRef.current) videoRef.current.currentTime = t;
+              setCurrentTime(t);
             }}
             formatSec={formatSec}
             label={`Primary Clip #${activeClip.clipNumber}`}
@@ -1042,6 +1095,7 @@ export function ClipodaVideoClipper({
               onTrimChange={(newTrim) => handleUpdateMergedTrim(mClip.id, newTrim)}
               onSeek={(t) => {
                 if (videoRef.current) videoRef.current.currentTime = t;
+                setCurrentTime(t);
               }}
               formatSec={formatSec}
               onRemove={() => handleRemoveMergedClip(mClip.id)}
