@@ -34,6 +34,8 @@ export function VideoPickerCard({
   onStartExtract,
   onStartVideoClipper,
 }) {
+  const videoInputRef = useRef(null);
+  const subtitleInputRef = useRef(null);
   const [isExtractingSubs, setIsExtractingSubs] = useState(false);
 
   const validateAndSetSubtitle = (name, text, size = 0) => {
