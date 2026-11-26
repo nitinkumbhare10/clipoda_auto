@@ -3,6 +3,9 @@ const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
 
+// Disable buggy hardware video decoding on Linux / Windows to prevent frozen initial frames on seek
+app.commandLine.appendSwitch('disable-accelerated-video-decode');
+
 let mainWindow = null;
 
 function createWindow() {
@@ -287,6 +290,14 @@ ipcMain.handle('ffmpeg:trimClip', async (event, { videoPath, startSec, endSec, o
       'ultrafast',
       '-crf',
       '18',
+      '-avoid_negative_ts',
+      'make_zero',
+      '-fflags',
+      '+genpts',
+      '-g',
+      '30',
+      '-keyint_min',
+      '1',
     ];
     if (hasAudio) {
       args.push('-c:a', 'aac', '-b:a', '192k');
@@ -366,6 +377,10 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
             '-c:v', 'libx264',
             '-preset', 'ultrafast',
             '-crf', '18',
+            '-avoid_negative_ts', 'make_zero',
+            '-fflags', '+genpts',
+            '-g', '30',
+            '-keyint_min', '1',
             '-c:a', 'aac',
             '-b:a', '192k',
             outputPath
@@ -382,6 +397,10 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
             '-c:v', 'libx264',
             '-preset', 'ultrafast',
             '-crf', '18',
+            '-avoid_negative_ts', 'make_zero',
+            '-fflags', '+genpts',
+            '-g', '30',
+            '-keyint_min', '1',
             '-an',
             outputPath
           );
@@ -415,6 +434,14 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
           'ultrafast',
           '-crf',
           '18',
+          '-avoid_negative_ts',
+          'make_zero',
+          '-fflags',
+          '+genpts',
+          '-g',
+          '30',
+          '-keyint_min',
+          '1',
         ];
         if (hasAudio) {
           args.push('-c:a', 'aac', '-b:a', '192k');

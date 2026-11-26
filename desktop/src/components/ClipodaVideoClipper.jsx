@@ -446,7 +446,9 @@ export function ClipodaVideoClipper({
       setPrimaryTrimEnd(slice.endSec);
       if (videoRef.current) {
         videoRef.current.pause();
-        videoRef.current.currentTime = slice.startSec;
+        if (Math.abs(videoRef.current.currentTime - slice.startSec) > 0.05) {
+          videoRef.current.currentTime = slice.startSec;
+        }
       }
       setIsPlaying(false);
       setIsPreviewing(false);
@@ -505,14 +507,15 @@ export function ClipodaVideoClipper({
       }
       activePreviewPartRef.current = null;
     } else {
+      const vid = videoRef.current;
       // If currentTime is at or beyond the trim end, or before trim start, restart from start of clip
       if (
-        videoRef.current.currentTime >= primaryTrimEnd ||
-        videoRef.current.currentTime < primaryTrimStart
+        vid.currentTime >= primaryTrimEnd ||
+        vid.currentTime < primaryTrimStart - 0.05
       ) {
-        videoRef.current.currentTime = primaryTrimStart;
+        vid.currentTime = primaryTrimStart;
       }
-      videoRef.current.play().catch(() => {});
+      vid.play().catch(() => {});
       setIsPlaying(true);
     }
   };
@@ -572,8 +575,12 @@ export function ClipodaVideoClipper({
       };
 
       if (videoRef.current) {
-        videoRef.current.currentTime = activePart.startSec;
-        videoRef.current.play().catch(() => {});
+        const vid = videoRef.current;
+        // Avoid redundant seek if playhead is already at the part's start
+        if (Math.abs(vid.currentTime - activePart.startSec) > 0.08) {
+          vid.currentTime = activePart.startSec;
+        }
+        vid.play().catch(() => {});
         setIsPlaying(true);
         setIsPreviewing(true);
       }
@@ -840,195 +847,7 @@ export function ClipodaVideoClipper({
         </div>
       )}
 
-      {/* INLINE REAL-TIME EXPORT PROGRESS BANNER */}
-      {isExporting && (
-        <div
-          style={{
-            marginBottom: '14px',
-            padding: '16px 20px',
-            background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.22), rgba(0, 229, 255, 0.22))',
-            border: '1px solid rgba(0, 229, 255, 0.45)',
-            borderRadius: '12px',
-            boxShadow: '0 8px 30px rgba(0, 0, 0, 0.4)',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Loader2 size={18} color="#00e5ff" className="spin" />
-              <span style={{ fontSize: '14px', fontWeight: '700', color: '#f0f6fc' }}>
-                Exporting Video Clips ({exportProgress?.percent != null ? `${exportProgress.percent}%` : '0%'})
-              </span>
-            </div>
-            <span style={{ fontSize: '13px', fontWeight: '700', color: '#00e5ff' }}>
-              {exportProgress?.current != null && exportProgress?.total != null
-                ? `Clip ${exportProgress.current} of ${exportProgress.total}`
-                : 'Processing...'}
-            </span>
-          </div>
-
-          <div
-            style={{
-              width: '100%',
-              height: '10px',
-              background: 'rgba(0, 0, 0, 0.5)',
-              borderRadius: '5px',
-              overflow: 'hidden',
-              border: '1px solid rgba(255, 255, 255, 0.15)',
-            }}
-          >
-            <div
-              style={{
-                height: '100%',
-                width: `${exportProgress?.percent || 0}%`,
-                background: 'linear-gradient(90deg, #a855f7, #00e5ff)',
-                borderRadius: '5px',
-                transition: 'width 0.2s ease-out',
-                boxShadow: '0 0 12px rgba(0, 229, 255, 0.8)',
-              }}
-            />
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px', fontSize: '12px', color: '#94a3b8', fontWeight: '500' }}>
-            <span>{exportProgress?.status || 'Cutting video clips...'}</span>
-            {exportProgress?.fileName && (
-              <span style={{ color: '#c084fc', fontFamily: 'monospace', fontWeight: '700' }}>
-                File: {exportProgress.fileName}
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 1. TOP HEADER & TOOLBAR (No Video Name, No Auto-Saved text, Clean UI) */}
-      <div className="viewer-header-card">
-        <div className="header-meta-row" style={{ alignItems: 'center' }}>
-          <div className="file-info-group">
-            {/* Line Counter & Direct Line Jump Selector */}
-            <div
-              className="line-counter-row"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '10px',
-                flexWrap: 'wrap',
-              }}
-            >
-              <span className="line-pill">
-                Line {displayLineNum} of {lines.length}
-              </span>
-              {currentLine.endTimeMs != null && currentLine.startTimeMs != null && (
-                <span className="time-pill">
-                  {((currentLine.endTimeMs - currentLine.startTimeMs) / 1000).toFixed(1)}s
-                </span>
-              )}
-
-              {/* JUMP TO ANY LINE DIRECT SELECTOR */}
-              <div
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  background: 'rgba(255, 255, 255, 0.04)',
-                  padding: '4px 10px',
-                  borderRadius: '12px',
-                  border: '1px solid rgba(255, 255, 255, 0.1)',
-                }}
-              >
-                <span style={{ fontSize: '12px', color: '#38bdf8', fontWeight: '700', letterSpacing: '0.3px' }}>
-                  Jump to Line:
-                </span>
-                <select
-                  value={activeLineIndex}
-                  onChange={(e) => onSelectLine(Number(e.target.value))}
-                  style={{ ...fancySelectStyle, maxWidth: '280px' }}
-                  title="Jump directly to any line in the script"
-                >
-                  {lines.map((l, idx) => {
-                    const lNum = (typeof l.index === 'number' && !isNaN(l.index) ? l.index : idx) + 1;
-                    return (
-                      <option key={l.id || idx} value={idx} style={fancyOptionStyle}>
-                        Line {lNum}: {l.boundClip ? '✓ ' : '○ '} {l.text?.slice(0, 32) || `Line ${lNum}`}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {/* Right Toolbar Actions */}
-          <div className="header-actions-group" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            {/* Export Video Clips Button */}
-            <button
-              type="button"
-              className={`action-save-btn ${
-                boundCount === lines.length && boundCount > 0 ? 'btn-save-green' : 'btn-save-red'
-              }`}
-              disabled={isExporting || boundCount === 0}
-              onClick={onExportVideoClips}
-              title="Cut and export all locked clips as sequential MP4 files (1.mp4, 2.mp4...)"
-            >
-              {isExporting ? <Loader2 size={14} className="spin" /> : <Scissors size={14} />}
-              <span>{isExporting ? `Exporting (${exportProgress?.percent || 0}%)...` : `Export Video Clips (${boundCount}/${lines.length})`}</span>
-            </button>
-
-            {/* Auto-Trim All Button */}
-            {onAutoTrimAll && (
-              <button
-                type="button"
-                className="action-pill-btn"
-                style={{ color: '#00e5ff', borderColor: 'rgba(0, 229, 255, 0.4)' }}
-                onClick={onAutoTrimAll}
-                title="Automatically set & lock all lines to their dialogue subtitle window"
-              >
-                <Zap size={13} />
-                <span>Auto-Trim All</span>
-              </button>
-            )}
-
-            {/* Undo Auto-Trim Button */}
-            {canUndoAutoTrim && onUndoAutoTrim && (
-              <button
-                type="button"
-                className="action-pill-btn"
-                style={{ color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.4)' }}
-                onClick={onUndoAutoTrim}
-                title="Revert the last auto-trim and restore previous clips"
-              >
-                <RotateCcw size={13} />
-                <span>Undo Auto-Trim</span>
-              </button>
-            )}
-
-            {/* Shortcuts Guide Button */}
-            <button
-              type="button"
-              className="action-pill-btn"
-              style={{ color: '#38bdf8', borderColor: 'rgba(56, 189, 248, 0.4)' }}
-              onClick={() => setShowShortcutsModal(true)}
-              title="View Keyboard Shortcuts Guide"
-            >
-              <Keyboard size={13} />
-              <span>Shortcuts</span>
-            </button>
-
-            {/* New Project Button */}
-            {onResetProject && (
-              <button
-                type="button"
-                className="action-pill-btn"
-                onClick={onResetProject}
-                title="Load another movie and script"
-              >
-                <RefreshCw size={13} />
-                <span>New</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 2. CENTER: Clip-Centric Video Editor Player */}
+      {/* 1. TOP: VIDEO CANVAS (Sabse upar sabse pehle video) */}
       <div className="canvas-wrapper">
         <div
           className="canvas-container"
@@ -1041,53 +860,7 @@ export function ClipodaVideoClipper({
             flexDirection: 'column',
           }}
         >
-          {/* Active Clip Switcher Navigation Bar (Aage peeche kate hue clips dekhne ke liye) */}
-          <div
-            style={{
-              background: '#0d1117',
-              borderBottom: '1px solid #21262d',
-              padding: '10px 16px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexWrap: 'wrap',
-              gap: '12px',
-            }}
-          >
-            {/* Current Clip Badge & Fancy Selector */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <span
-                style={{
-                  fontSize: '12.5px',
-                  fontWeight: '700',
-                  color: '#c084fc',
-                  background: 'rgba(168, 85, 247, 0.15)',
-                  padding: '6px 14px',
-                  borderRadius: '10px',
-                  border: '1px solid rgba(168, 85, 247, 0.3)',
-                  boxShadow: '0 0 10px rgba(168, 85, 247, 0.1)',
-                }}
-              >
-                Clip #{activeClip.clipNumber} of {movieSlices.length || 1}
-              </span>
-
-              {/* Direct Jump to Clip Dropdown with Fancy Styling */}
-              <select
-                value={activeClipIndex}
-                onChange={(e) => handleSelectClipIndex(Number(e.target.value))}
-                style={{ ...fancySelectStyle, maxWidth: '200px' }}
-                title="Choose any chopped clip (or use ← / → arrow keys)"
-              >
-                {movieSlices.map((s) => (
-                  <option key={s.index} value={s.index} style={fancyOptionStyle}>
-                    Clip #{s.clipNumber} ({s.durationSec}s)
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Main Video Element (Plays the scoped clip) */}
+          {/* Main Video Element */}
           <div
             style={{
               position: 'relative',
@@ -1104,6 +877,7 @@ export function ClipodaVideoClipper({
             <video
               ref={videoRef}
               src={videoSourceUrl}
+              preload="auto"
               onTimeUpdate={handleTimeUpdate}
               onLoadedMetadata={handleLoadedMetadata}
               onPlay={() => setIsPlaying(true)}
@@ -1156,7 +930,7 @@ export function ClipodaVideoClipper({
             </div>
           </div>
 
-          {/* Playback & Quick Controls Bar */}
+          {/* Quick Playback Bar (Preview & Loop) */}
           <div
             style={{
               background: '#0d1117',
@@ -1164,65 +938,78 @@ export function ClipodaVideoClipper({
               padding: '10px 16px',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
+              justifyContent: 'flex-start',
               gap: '10px',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <button
-                type="button"
-                className="action-pill-btn"
-                style={{
-                  color: isPreviewing ? '#ffffff' : '#00e5ff',
-                  borderColor: 'rgba(0, 229, 255, 0.5)',
-                  background: isPreviewing ? 'rgba(0, 229, 255, 0.25)' : undefined,
-                  padding: '6px 14px',
-                  fontWeight: '700',
-                }}
-                onClick={handlePreviewClip}
-                title="Preview trimmed clip(s) for this line (Shortcut: P)"
-              >
-                {isPreviewing ? <Loader2 size={14} className="spin" /> : <Play size={14} />}
-                <span>{isPreviewing ? 'Previewing...' : `Preview ${mergedClips.length > 0 ? 'Merged Cut' : 'Clip'} (P)`}</span>
-              </button>
-
-              <button
-                type="button"
-                className={`action-pill-btn ${isLoopingClip ? 'pill-active' : ''}`}
-                onClick={() => setIsLoopingClip(!isLoopingClip)}
-                title="Loop playback continuously"
-              >
-                <RefreshCw size={13} />
-                <span>{isLoopingClip ? 'Looping On' : 'Loop'}</span>
-              </button>
-            </div>
-
-            {/* MERGE BUTTON: Add Another Clip to Merge for this Line */}
             <button
               type="button"
               className="action-pill-btn"
               style={{
-                color: '#c084fc',
-                borderColor: 'rgba(168, 85, 247, 0.5)',
-                background: 'rgba(168, 85, 247, 0.15)',
+                color: isPreviewing ? '#ffffff' : '#00e5ff',
+                borderColor: 'rgba(0, 229, 255, 0.5)',
+                background: isPreviewing ? 'rgba(0, 229, 255, 0.25)' : undefined,
                 padding: '6px 14px',
                 fontWeight: '700',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
               }}
-              onClick={() => setShowMergePickerModal(true)}
-              title="Merge another clip into this line"
+              onClick={handlePreviewClip}
+              title="Preview trimmed clip(s) for this line (Shortcut: P)"
             >
-              <Plus size={15} />
-              <span>+ Merge Another Clip</span>
+              {isPreviewing ? <Loader2 size={14} className="spin" /> : <Play size={14} />}
+              <span>{isPreviewing ? 'Previewing...' : `Preview ${mergedClips.length > 0 ? 'Merged Cut' : 'Clip'} (P)`}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`action-pill-btn ${isLoopingClip ? 'pill-active' : ''}`}
+              onClick={() => setIsLoopingClip(!isLoopingClip)}
+              title="Loop playback continuously"
+            >
+              <RefreshCw size={13} />
+              <span>{isLoopingClip ? 'Looping On' : 'Loop'}</span>
             </button>
           </div>
         </div>
 
-        {/* 3. VIDEO EDITOR DUAL-HANDLE TRIMMERS SECTION */}
-        <div style={{ marginTop: '14px' }}>
+        {/* 2. SCRIPT LINE (fir uske niche script line) */}
+        <div
+          style={{
+            marginTop: '12px',
+            padding: '14px 18px',
+            background: 'rgba(255, 255, 255, 0.04)',
+            borderRadius: '12px',
+            border: '1px solid rgba(255, 255, 255, 0.1)',
+            textAlign: 'center',
+          }}
+        >
+          <div
+            style={{
+              fontSize: '11px',
+              color: '#38bdf8',
+              textTransform: 'uppercase',
+              letterSpacing: '0.8px',
+              marginBottom: '6px',
+              fontWeight: '700',
+            }}
+          >
+            Script Line {displayLineNum} Dialogue
+          </div>
+          <p
+            className="dialogue-text"
+            style={{
+              margin: 0,
+              fontSize: '15px',
+              color: '#f0f6fc',
+              fontWeight: '600',
+              lineHeight: '1.5',
+            }}
+          >
+            "{currentLine.text}"
+          </p>
+        </div>
+
+        {/* 3. TRIM SLIDER (aur uske niche trim karne ka slider) */}
+        <div style={{ marginTop: '12px' }}>
           {/* Primary Clip Trimmer with Left/Right Handle Sliders */}
           <DualHandleTrimmer
             clipNumber={activeClip.clipNumber}
@@ -1264,45 +1051,32 @@ export function ClipodaVideoClipper({
           ))}
         </div>
 
-        {/* SCRIPT DIALOGUE CARD (Positioned BELOW the video player & trimmers) */}
-        <div
-          style={{
-            marginTop: '14px',
-            padding: '14px 18px',
-            background: 'rgba(255, 255, 255, 0.04)',
-            borderRadius: '12px',
-            border: '1px solid rgba(255, 255, 255, 0.1)',
-            textAlign: 'center',
-          }}
-        >
-          <div
+        {/* 4. MERGE BUTTON (aur slider ke niche merge karne ka button) */}
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: '10px' }}>
+          <button
+            type="button"
+            className="action-pill-btn"
             style={{
-              fontSize: '11px',
-              color: '#38bdf8',
-              textTransform: 'uppercase',
-              letterSpacing: '0.8px',
-              marginBottom: '6px',
+              color: '#c084fc',
+              borderColor: 'rgba(168, 85, 247, 0.5)',
+              background: 'rgba(168, 85, 247, 0.15)',
+              padding: '8px 22px',
               fontWeight: '700',
+              fontSize: '13px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
             }}
+            onClick={() => setShowMergePickerModal(true)}
+            title="Merge another clip into this line"
           >
-            Script Line {displayLineNum} Dialogue
-          </div>
-          <p
-            className="dialogue-text"
-            style={{
-              margin: 0,
-              fontSize: '15px',
-              color: '#f0f6fc',
-              fontWeight: '600',
-              lineHeight: '1.5',
-            }}
-          >
-            "{currentLine.text}"
-          </p>
+            <Plus size={16} />
+            <span>+ Merge Another Clip</span>
+          </button>
         </div>
 
-        {/* 4. PRIMARY ACTION: LOCK / UNLOCK TOGGLE BUTTON & REMOVE CLIPS BUTTON */}
-        <div style={{ marginTop: '14px' }}>
+        {/* 5. LOCK BUTTON (aur uske niche lock karne ka button) */}
+        <div style={{ marginTop: '12px' }}>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
             <button
               type="button"
@@ -1393,6 +1167,239 @@ export function ClipodaVideoClipper({
               </span>
             )}
           </div>
+        </div>
+
+        {/* 6. OPTIONS CURRENTLY ABOVE CANVAS (currently video canvas ke upar jo bhi options hai sabko niche laa lo lock button ke) */}
+        <div style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          
+          {/* INLINE REAL-TIME EXPORT PROGRESS BANNER */}
+          {isExporting && (
+            <div
+              style={{
+                padding: '16px 20px',
+                background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.22), rgba(0, 229, 255, 0.22))',
+                border: '1px solid rgba(0, 229, 255, 0.45)',
+                borderRadius: '12px',
+                boxShadow: '0 8px 30px rgba(0, 0, 0, 0.4)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Loader2 size={18} color="#00e5ff" className="spin" />
+                  <span style={{ fontSize: '14px', fontWeight: '700', color: '#f0f6fc' }}>
+                    Exporting Video Clips ({exportProgress?.percent != null ? `${exportProgress.percent}%` : '0%'})
+                  </span>
+                </div>
+                <span style={{ fontSize: '13px', fontWeight: '700', color: '#00e5ff' }}>
+                  {exportProgress?.current != null && exportProgress?.total != null
+                    ? `Clip ${exportProgress.current} of ${exportProgress.total}`
+                    : 'Processing...'}
+                </span>
+              </div>
+
+              <div
+                style={{
+                  width: '100%',
+                  height: '10px',
+                  background: 'rgba(0, 0, 0, 0.5)',
+                  borderRadius: '5px',
+                  overflow: 'hidden',
+                  border: '1px solid rgba(255, 255, 255, 0.15)',
+                }}
+              >
+                <div
+                  style={{
+                    height: '100%',
+                    width: `${exportProgress?.percent || 0}%`,
+                    background: 'linear-gradient(90deg, #a855f7, #00e5ff)',
+                    borderRadius: '5px',
+                    transition: 'width 0.2s ease-out',
+                    boxShadow: '0 0 12px rgba(0, 229, 255, 0.8)',
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px', fontSize: '12px', color: '#94a3b8', fontWeight: '500' }}>
+                <span>{exportProgress?.status || 'Cutting video clips...'}</span>
+                {exportProgress?.fileName && (
+                  <span style={{ color: '#c084fc', fontFamily: 'monospace', fontWeight: '700' }}>
+                    File: {exportProgress.fileName}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* CLIP SWITCHER & LINE NAVIGATION BAR */}
+          <div
+            style={{
+              background: '#0d1117',
+              border: '1px solid #21262d',
+              borderRadius: '12px',
+              padding: '12px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '12px',
+            }}
+          >
+            {/* Current Clip Badge & Dropdown */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <span
+                style={{
+                  fontSize: '12.5px',
+                  fontWeight: '700',
+                  color: '#c084fc',
+                  background: 'rgba(168, 85, 247, 0.15)',
+                  padding: '6px 14px',
+                  borderRadius: '10px',
+                  border: '1px solid rgba(168, 85, 247, 0.3)',
+                  boxShadow: '0 0 10px rgba(168, 85, 247, 0.1)',
+                }}
+              >
+                Clip #{activeClip.clipNumber} of {movieSlices.length || 1}
+              </span>
+
+              <select
+                value={activeClipIndex}
+                onChange={(e) => handleSelectClipIndex(Number(e.target.value))}
+                style={{ ...fancySelectStyle, maxWidth: '200px' }}
+                title="Choose any chopped clip (or use ← / → arrow keys)"
+              >
+                {movieSlices.map((s) => (
+                  <option key={s.index} value={s.index} style={fancyOptionStyle}>
+                    Clip #{s.clipNumber} ({s.durationSec}s)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Line Pill & Jump to Line Selector */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <span className="line-pill">
+                Line {displayLineNum} of {lines.length}
+              </span>
+              {currentLine.endTimeMs != null && currentLine.startTimeMs != null && (
+                <span className="time-pill">
+                  {((currentLine.endTimeMs - currentLine.startTimeMs) / 1000).toFixed(1)}s
+                </span>
+              )}
+
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  background: 'rgba(255, 255, 255, 0.04)',
+                  padding: '4px 10px',
+                  borderRadius: '12px',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                }}
+              >
+                <span style={{ fontSize: '12px', color: '#38bdf8', fontWeight: '700', letterSpacing: '0.3px' }}>
+                  Jump to Line:
+                </span>
+                <select
+                  value={activeLineIndex}
+                  onChange={(e) => onSelectLine(Number(e.target.value))}
+                  style={{ ...fancySelectStyle, maxWidth: '240px' }}
+                  title="Jump directly to any line in the script"
+                >
+                  {lines.map((l, idx) => {
+                    const lNum = (typeof l.index === 'number' && !isNaN(l.index) ? l.index : idx) + 1;
+                    return (
+                      <option key={l.id || idx} value={idx} style={fancyOptionStyle}>
+                        Line {lNum}: {l.boundClip ? '✓ ' : '○ '} {l.text?.slice(0, 30) || `Line ${lNum}`}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* PROJECT ACTIONS ROW (Export, Auto-Trim, Shortcuts, New) */}
+          <div
+            style={{
+              background: '#0d1117',
+              border: '1px solid #21262d',
+              borderRadius: '12px',
+              padding: '12px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '10px',
+            }}
+          >
+            {/* Export Video Clips Button */}
+            <button
+              type="button"
+              className={`action-save-btn ${
+                boundCount === lines.length && boundCount > 0 ? 'btn-save-green' : 'btn-save-red'
+              }`}
+              disabled={isExporting || boundCount === 0}
+              onClick={onExportVideoClips}
+              title="Cut and export all locked clips as sequential MP4 files (1.mp4, 2.mp4...)"
+            >
+              {isExporting ? <Loader2 size={14} className="spin" /> : <Scissors size={14} />}
+              <span>{isExporting ? `Exporting (${exportProgress?.percent || 0}%)...` : `Export Video Clips (${boundCount}/${lines.length})`}</span>
+            </button>
+
+            {/* Right Group: Auto-Trim All, Shortcuts, New */}
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+              {onAutoTrimAll && (
+                <button
+                  type="button"
+                  className="action-pill-btn"
+                  style={{ color: '#00e5ff', borderColor: 'rgba(0, 229, 255, 0.4)' }}
+                  onClick={onAutoTrimAll}
+                  title="Automatically set & lock all lines to their dialogue subtitle window"
+                >
+                  <Zap size={13} />
+                  <span>Auto-Trim All</span>
+                </button>
+              )}
+
+              {canUndoAutoTrim && onUndoAutoTrim && (
+                <button
+                  type="button"
+                  className="action-pill-btn"
+                  style={{ color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.4)' }}
+                  onClick={onUndoAutoTrim}
+                  title="Revert the last auto-trim and restore previous clips"
+                >
+                  <RotateCcw size={13} />
+                  <span>Undo Auto-Trim</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="action-pill-btn"
+                style={{ color: '#38bdf8', borderColor: 'rgba(56, 189, 248, 0.4)' }}
+                onClick={() => setShowShortcutsModal(true)}
+                title="View Keyboard Shortcuts Guide"
+              >
+                <Keyboard size={13} />
+                <span>Shortcuts</span>
+              </button>
+
+              {onResetProject && (
+                <button
+                  type="button"
+                  className="action-pill-btn"
+                  onClick={onResetProject}
+                  title="Load another movie and script"
+                >
+                  <RefreshCw size={13} />
+                  <span>New</span>
+                </button>
+              )}
+            </div>
+          </div>
+
         </div>
       </div>
 
