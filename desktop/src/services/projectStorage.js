@@ -44,8 +44,21 @@ export class DesktopProjectStorageService {
       previewUri = project.allFrames[0].uri;
     }
 
+    // Sanitize videoFile to avoid serializing multi-gigabyte DOM File/Blob objects into IndexedDB
+    let safeVideoFile = null;
+    if (project.videoFile) {
+      safeVideoFile = {
+        name: project.videoFile.name || project.videoName || 'video.mp4',
+        path: project.videoFile.path || project.videoFile.filePath || '',
+        filePath: project.videoFile.filePath || project.videoFile.path || '',
+        fileUrl: project.videoFile.fileUrl || (project.videoFile.path ? `file://${project.videoFile.path}` : ''),
+        size: project.videoFile.size || 0,
+      };
+    }
+
     const projectToStore = {
       ...project,
+      videoFile: safeVideoFile,
       type: project.type || 'screenshots',
       savedAt: Date.now(),
       boundCount,

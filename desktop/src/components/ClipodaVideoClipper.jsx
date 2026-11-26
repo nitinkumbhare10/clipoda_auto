@@ -234,7 +234,7 @@ export function ClipodaVideoClipper({
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [duration, setDuration] = useState(project?.videoDuration || 0);
   const [isLoopingClip, setIsLoopingClip] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [showMergePickerModal, setShowMergePickerModal] = useState(false);
@@ -275,7 +275,8 @@ export function ClipodaVideoClipper({
   // Video source URL
   const videoSourceUrl = useMemo(() => {
     if (project?.videoFile?.fileUrl) return project.videoFile.fileUrl;
-    if (project?.videoFile?.path) return `file://${project.videoFile.path}`;
+    const p = project?.videoFile?.path || project?.videoFile?.filePath;
+    if (p) return `file://${p}`;
     if (project?.videoFile && typeof project.videoFile.slice === 'function') {
       return URL.createObjectURL(project.videoFile);
     }

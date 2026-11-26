@@ -44,6 +44,10 @@ export default function App() {
   const [exportSuccessData, setExportSuccessData] = useState(null);
   const [previousLinesSnapshot, setPreviousLinesSnapshot] = useState(null);
 
+  // Movie Video Clipper Preparation state
+  const [isPreparingClipper, setIsPreparingClipper] = useState(false);
+  const [clipperPrepProgress, setClipperPrepProgress] = useState(null);
+
   // Project state
   const [project, setProject] = useState(null);
   const [activeLineIndex, setActiveLineIndex] = useState(0);
@@ -139,55 +143,126 @@ export default function App() {
     }
   };
 
-  // Start Movie Video Clipper Mode (Direct Movie Trimming without extraction delay)
-  const handleStartVideoClipper = (customDuration) => {
+  // Start Movie Video Clipper Mode (Direct Movie Trimming with Probing & Progress UI)
+  const handleStartVideoClipper = async (customDuration) => {
     if (!videoFile) {
       alert('Please select a movie or video file.');
       return;
     }
-    if (!subtitleContent.trim()) {
-      alert('Please select or paste subtitles/script.');
-      return;
-    }
-
-    const rawLines = SubtitleParser.parse(subtitleContent);
-    if (!rawLines || rawLines.length === 0) {
-      alert('Could not parse any subtitle lines. Please check your subtitle content.');
-      return;
-    }
 
     const chosenDuration = customDuration || segmentDuration || 10;
+    setIsPreparingClipper(true);
+    setClipperPrepProgress({
+      percent: 15,
+      step: 1,
+      totalSteps: 4,
+      title: 'Probing movie duration & audio streams...',
+      detail: videoName,
+    });
 
-    // Ensure all lines have numeric index, timestamps, and formatted strings
-    const parsedLines = rawLines.map((raw, idx) => ({
-      id: `line_${idx}`,
-      index: idx,
-      startTimeMs: raw.startMs ?? (raw.startTimeMs || 0),
-      endTimeMs: raw.endMs ?? (raw.endTimeMs || (raw.startMs || 0) + 2500),
-      formattedStart: SubtitleParser.formatMs(raw.startMs ?? (raw.startTimeMs || 0)),
-      formattedEnd: SubtitleParser.formatMs(raw.endMs ?? (raw.endTimeMs || (raw.startMs || 0) + 2500)),
-      text: raw.text || '',
-      boundClip: null,
-    }));
+    try {
+      // Small pause to allow React to paint the progress bar modal
+      await new Promise((r) => setTimeout(r, 60));
 
-    const newProj = {
-      id: `clipper_${Date.now()}`,
-      type: 'video_clips',
-      videoName,
-      videoFile,
-      subtitleFileName: subtitleFileName || 'Script',
-      lines: parsedLines,
-      allFrames: [],
-      segmentDuration: chosenDuration,
-      createdAt: Date.now(),
-    };
+      const filePath = videoFile.path || videoFile.filePath;
+      let probed = null;
+      if (window.electronAPI?.probeVideo && filePath) {
+        probed = await window.electronAPI.probeVideo(filePath);
+      }
 
-    setProject(newProj);
-    setActiveLineIndex(0);
+      const durText = probed?.duration
+        ? `${Math.floor(probed.duration / 60)} min ${Math.floor(probed.duration % 60)}s`
+        : 'Movie loaded';
 
-    DesktopProjectStorageService.saveProject(newProj)
-      .then(() => refreshSavedProjects())
-      .catch((err) => console.warn('Failed to auto-save clipper project:', err));
+      setClipperPrepProgress({
+        percent: 45,
+        step: 2,
+        totalSteps: 4,
+        title: 'Parsing script & dialogue lines...',
+        detail: durText,
+      });
+      await new Promise((r) => setTimeout(r, 60));
+
+      let parsedLines = [];
+      if (subtitleContent && subtitleContent.trim()) {
+        const rawLines = SubtitleParser.parse(subtitleContent);
+        if (rawLines && rawLines.length > 0) {
+          parsedLines = rawLines.map((raw, idx) => ({
+            id: `line_${idx}`,
+            index: idx,
+            startTimeMs: raw.startMs ?? (raw.startTimeMs || 0),
+            endTimeMs: raw.endMs ?? (raw.endTimeMs || (raw.startMs || 0) + 2500),
+            formattedStart: SubtitleParser.formatMs(raw.startMs ?? (raw.startTimeMs || 0)),
+            formattedEnd: SubtitleParser.formatMs(raw.endMs ?? (raw.endTimeMs || (raw.startMs || 0) + 2500)),
+            text: raw.text || '',
+            boundClip: null,
+          }));
+        }
+      }
+
+      // If no valid subtitle lines were provided or parsed, auto-generate numbered line slots
+      if (parsedLines.length === 0) {
+        const totalSec = probed?.duration || 1800;
+        const estimatedCount = Math.min(250, Math.ceil(totalSec / chosenDuration));
+        for (let i = 0; i < estimatedCount; i++) {
+          const startMs = i * chosenDuration * 1000;
+          const endMs = (i + 1) * chosenDuration * 1000;
+          parsedLines.push({
+            id: `line_${i}`,
+            index: i,
+            startTimeMs: startMs,
+            endTimeMs: endMs,
+            formattedStart: SubtitleParser.formatMs(startMs),
+            formattedEnd: SubtitleParser.formatMs(endMs),
+            text: `Line ${i + 1} Dialogue`,
+            boundClip: null,
+          });
+        }
+      }
+
+      setClipperPrepProgress({
+        percent: 80,
+        step: 3,
+        totalSteps: 4,
+        title: 'Calculating equal movie clip segments...',
+        detail: `${parsedLines.length} lines ready`,
+      });
+      await new Promise((r) => setTimeout(r, 60));
+
+      const newProj = {
+        id: `clipper_${Date.now()}`,
+        type: 'video_clips',
+        videoName,
+        videoFile,
+        videoDuration: probed?.duration || 0,
+        subtitleFileName: subtitleFileName || (subtitleContent ? 'Script' : 'Auto Generated Lines'),
+        lines: parsedLines,
+        allFrames: [],
+        segmentDuration: chosenDuration,
+        createdAt: Date.now(),
+      };
+
+      setClipperPrepProgress({
+        percent: 100,
+        step: 4,
+        totalSteps: 4,
+        title: 'Opening Movie Video Clipper...',
+        detail: 'Ready!',
+      });
+      await new Promise((r) => setTimeout(r, 120));
+
+      setProject(newProj);
+      setActiveLineIndex(0);
+
+      DesktopProjectStorageService.saveProject(newProj)
+        .then(() => refreshSavedProjects())
+        .catch((err) => console.warn('Failed to auto-save clipper project:', err));
+    } catch (err) {
+      alert(`Notice: ${err.message || 'Failed to prepare video clipper.'}`);
+    } finally {
+      setIsPreparingClipper(false);
+      setClipperPrepProgress(null);
+    }
   };
 
   const handleBindClipToLine = (lineIndex, boundClip) => {
@@ -883,6 +958,75 @@ export default function App() {
               >
                 Close
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Movie Video Clipper Preparation Progress Modal */}
+      {isPreparingClipper && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(5, 8, 16, 0.85)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 9999,
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '460px',
+              margin: '0 20px',
+              textAlign: 'center',
+              padding: '32px 28px',
+              background: '#0d1117',
+              border: '1.5px solid rgba(168, 85, 247, 0.55)',
+              borderRadius: '16px',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.95), 0 0 25px rgba(168, 85, 247, 0.25)',
+            }}
+          >
+            <Scissors
+              size={42}
+              color="#c084fc"
+              style={{ margin: '0 auto 16px auto', display: 'block' }}
+            />
+            <h3 style={{ fontSize: '18px', fontWeight: '800', color: '#f0f6fc', margin: '0 0 10px 0' }}>
+              Preparing Movie Video Clipper ({clipperPrepProgress?.percent != null ? `${clipperPrepProgress.percent}%` : '0%'})
+            </h3>
+
+            {/* Real-time Progress Bar */}
+            <div
+              style={{
+                width: '100%',
+                height: '10px',
+                background: '#161b22',
+                borderRadius: '8px',
+                overflow: 'hidden',
+                margin: '16px 0',
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+              }}
+            >
+              <div
+                style={{
+                  height: '100%',
+                  width: `${clipperPrepProgress?.percent || 0}%`,
+                  background: 'linear-gradient(90deg, #a855f7, #c084fc)',
+                  borderRadius: '8px',
+                  boxShadow: '0 0 12px rgba(168, 85, 247, 0.8)',
+                  transition: 'width 0.2s ease',
+                }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: '#8b949e' }}>
+              <span>{clipperPrepProgress?.title || 'Preparing...'}</span>
+              <span style={{ color: '#c084fc', fontWeight: '700' }}>
+                {clipperPrepProgress?.detail || ''}
+              </span>
             </div>
           </div>
         </div>

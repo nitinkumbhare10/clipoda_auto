@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   uploadVideoToTwelveLabs: (apiKey, indexId, filePath) =>
     ipcRenderer.invoke('twelvelabs:uploadVideo', { apiKey, indexId, filePath }),
   openFolder: (folderPath) => ipcRenderer.invoke('shell:openPath', folderPath),
+  probeVideo: (filePath) => ipcRenderer.invoke('video:probe', filePath),
+  extractSubtitles: (filePath) => ipcRenderer.invoke('video:extractSubtitles', filePath),
   isDesktop: true,
 });
 

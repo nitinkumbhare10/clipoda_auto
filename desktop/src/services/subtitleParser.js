@@ -55,7 +55,19 @@ export class SubtitleParser {
    * 4. Plain TXT files where dialogue lines / paragraphs are separated by newline gaps
    */
   static parse(content, videoDurationMs = 0) {
-    if (!content) return [];
+    if (!content || typeof content !== 'string') return [];
+
+    // Safety Guard: Reject oversized strings (> 5MB) or binary files (e.g. accidental WAV/media file)
+    if (content.length > 5 * 1024 * 1024) {
+      console.warn('SubtitleParser: Content exceeds 5MB, possible binary file.');
+      return [];
+    }
+
+    const sample = content.slice(0, 512);
+    if (sample.includes('\0') || sample.startsWith('RIFF') || sample.startsWith('ID3')) {
+      console.warn('SubtitleParser: Detected binary file signature, cannot parse as text.');
+      return [];
+    }
 
     // Attempt 1: Parse standard SRT or WebVTT with timestamps
     const srtResults = this.parseSrtOrVtt(content);

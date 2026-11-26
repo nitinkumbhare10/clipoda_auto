@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Video,
   FileText,
@@ -34,8 +34,21 @@ export function VideoPickerCard({
   onStartExtract,
   onStartVideoClipper,
 }) {
-  const videoInputRef = useRef(null);
-  const subtitleInputRef = useRef(null);
+  const [isExtractingSubs, setIsExtractingSubs] = useState(false);
+
+  const validateAndSetSubtitle = (name, text, size = 0) => {
+    if (!text) return;
+    if (size > 5 * 1024 * 1024 || text.length > 5 * 1024 * 1024) {
+      alert(`The selected file "${name}" is too large (${(Math.max(size, text.length) / (1024 * 1024)).toFixed(1)} MB).\n\nSubtitle and script files must be text (SRT, VTT, or TXT). If this is an audio file (like WAV) or video file, please select a text script instead.`);
+      return;
+    }
+    const sample = text.slice(0, 512);
+    if (sample.includes('\0') || sample.startsWith('RIFF') || sample.startsWith('ID3')) {
+      alert(`The selected file "${name}" is a binary audio/media file (WAV/MP3), not a valid text script or subtitle.\n\nPlease select a text or SRT file.`);
+      return;
+    }
+    onSelectSubtitleFile(name, text);
+  };
 
   const handleVideoFileChange = (e) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -46,9 +59,13 @@ export function VideoPickerCard({
   const handleSubtitleFileChange = (e) => {
     if (e.target.files && e.target.files.length > 0) {
       const file = e.target.files[0];
+      if (file.size > 5 * 1024 * 1024) {
+        alert(`The selected file "${file.name}" is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Subtitle/script files must be text.`);
+        return;
+      }
       const reader = new FileReader();
       reader.onload = (evt) => {
-        onSelectSubtitleFile(file.name, evt.target.result);
+        validateAndSetSubtitle(file.name, evt.target.result, file.size);
       };
       reader.readAsText(file, 'utf-8');
     }
@@ -68,8 +85,12 @@ export function VideoPickerCard({
   const handleNativeSubtitlePick = async () => {
     if (window.electronAPI?.openSubtitleDialog) {
       const res = await window.electronAPI.openSubtitleDialog();
+      if (res?.error) {
+        alert(res.error);
+        return;
+      }
       if (res) {
-        onSelectSubtitleFile(res.name, res.content);
+        validateAndSetSubtitle(res.name, res.content);
       }
     } else {
       subtitleInputRef.current?.click();
@@ -89,9 +110,13 @@ export function VideoPickerCard({
         if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'flv'].includes(ext)) {
           onSelectVideo(file);
         } else if (['srt', 'vtt', 'txt'].includes(ext)) {
+          if (file.size > 5 * 1024 * 1024) {
+            alert(`The dropped file "${file.name}" is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Subtitle/script files must be text.`);
+            continue;
+          }
           const reader = new FileReader();
           reader.onload = (evt) => {
-            onSelectSubtitleFile(file.name, evt.target.result);
+            validateAndSetSubtitle(file.name, evt.target.result, file.size);
           };
           reader.readAsText(file, 'utf-8');
         }
@@ -99,7 +124,11 @@ export function VideoPickerCard({
     }
   };
 
-  const isReady = videoFile && subtitleContent && !isProcessing;
+  // For movie video clipper, having the video is enough to start (script is optional)
+  const isReady =
+    appMode === 'video_clips'
+      ? Boolean(videoFile) && !isProcessing
+      : Boolean(videoFile && subtitleContent) && !isProcessing;
 
   return (
     <div className="input-card" onDragOver={handleDragOver} onDrop={handleDrop}>
@@ -192,6 +221,51 @@ export function VideoPickerCard({
           <span>Paste</span>
         </button>
       </div>
+
+      {/* Auto-Extract Embedded Subtitles Helper Button */}
+      {window.electronAPI?.extractSubtitles && videoFile && !subtitleContent && (
+        <div style={{ marginTop: '6px', textAlign: 'left' }}>
+          <button
+            type="button"
+            className="action-pill-btn"
+            style={{
+              padding: '6px 14px',
+              fontSize: '12px',
+              color: '#38bdf8',
+              borderColor: 'rgba(56, 189, 248, 0.4)',
+              background: 'rgba(56, 189, 248, 0.1)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              cursor: isExtractingSubs ? 'default' : 'pointer',
+            }}
+            disabled={isExtractingSubs}
+            onClick={async () => {
+              const filePath = videoFile.path || videoFile.filePath;
+              if (!filePath) {
+                alert('File path not available for native extraction. Please select via native picker.');
+                return;
+              }
+              setIsExtractingSubs(true);
+              try {
+                const res = await window.electronAPI.extractSubtitles(filePath);
+                if (res?.success && res.content) {
+                  validateAndSetSubtitle('Embedded Subtitles (Extracted)', res.content, res.content.length);
+                } else {
+                  alert(res?.error || 'No embedded subtitles found in this video file. You can still use Movie Clipper or paste your script.');
+                }
+              } catch (err) {
+                alert(`Error extracting subtitles: ${err.message}`);
+              } finally {
+                setIsExtractingSubs(false);
+              }
+            }}
+          >
+            {isExtractingSubs ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
+            <span>{isExtractingSubs ? 'Extracting Subtitles from Movie...' : '✨ Auto-Extract Embedded Subtitles from Movie'}</span>
+          </button>
+        </div>
+      )}
 
       {/* Mode-Specific Options */}
       {appMode === 'screenshots' ? (

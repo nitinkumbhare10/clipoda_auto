@@ -69,7 +69,7 @@ ipcMain.handle('dialog:openVideo', async () => {
     try {
       size = fs.statSync(filePath).size;
     } catch {}
-    return { filePath, name, fileUrl: `file://${filePath}`, size };
+    return { path: filePath, filePath, name, fileUrl: `file://${filePath}`, size };
   }
   return null;
 });
@@ -86,10 +86,105 @@ ipcMain.handle('dialog:openSubtitle', async () => {
   if (!result.canceled && result.filePaths.length > 0) {
     const filePath = result.filePaths[0];
     const name = path.basename(filePath);
+    const stats = fs.statSync(filePath);
+    
+    // Safety check 1: File size (Text scripts are rarely > 5MB)
+    if (stats.size > 5 * 1024 * 1024) {
+      const sizeMB = (stats.size / (1024 * 1024)).toFixed(1);
+      return {
+        error: `Selected file "${name}" is too large (${sizeMB} MB). Subtitle/script files must be text files (SRT, VTT, or TXT). If this is a WAV/audio or movie file, please select a text script instead.`,
+      };
+    }
+
+    // Safety check 2: Binary detection (Check first 1KB for null bytes or audio/video magic headers)
+    const fd = fs.openSync(filePath, 'r');
+    const headerBuf = Buffer.alloc(Math.min(1024, stats.size));
+    fs.readSync(fd, headerBuf, 0, headerBuf.length, 0);
+    fs.closeSync(fd);
+
+    const isBinary =
+      headerBuf.includes(0) ||
+      headerBuf.subarray(0, 4).toString('ascii') === 'RIFF' ||
+      headerBuf.subarray(0, 3).toString('ascii') === 'ID3';
+
+    if (isBinary) {
+      return {
+        error: `Selected file "${name}" is a binary audio/media file (WAV/MP3), not a valid text script or subtitle file. Please provide a plain text or SRT subtitle file.`,
+      };
+    }
+
     const content = fs.readFileSync(filePath, 'utf8');
     return { filePath, name, content };
   }
   return null;
+});
+
+// Video probe using ffprobe to get exact duration, streams, and codecs
+ipcMain.handle('video:probe', async (event, filePath) => {
+  if (!filePath || !fs.existsSync(filePath)) return null;
+  const ffprobeExe = getFfprobePath();
+  return new Promise((resolve) => {
+    execFile(
+      ffprobeExe,
+      [
+        '-v', 'error',
+        '-show_entries', 'format=duration:stream=codec_name,codec_type,width,height',
+        '-of', 'json',
+        filePath,
+      ],
+      { maxBuffer: 10 * 1024 * 1024 },
+      (err, stdout) => {
+        if (err || !stdout) {
+          resolve(null);
+        } else {
+          try {
+            const data = JSON.parse(stdout);
+            const duration = parseFloat(data.format?.duration) || 0;
+            const videoStream = data.streams?.find((s) => s.codec_type === 'video');
+            const audioStream = data.streams?.find((s) => s.codec_type === 'audio');
+            const subStreams = data.streams?.filter((s) => s.codec_type === 'subtitle') || [];
+            resolve({
+              duration,
+              width: videoStream?.width || 0,
+              height: videoStream?.height || 0,
+              videoCodec: videoStream?.codec_name || '',
+              audioCodec: audioStream?.codec_name || '',
+              hasEmbeddedSubtitles: subStreams.length > 0,
+              subtitleTracksCount: subStreams.length,
+            });
+          } catch {
+            resolve(null);
+          }
+        }
+      }
+    );
+  });
+});
+
+// Extract embedded subtitles to temp SRT file
+ipcMain.handle('video:extractSubtitles', async (event, filePath) => {
+  if (!filePath || !fs.existsSync(filePath)) return { success: false, error: 'File does not exist' };
+  const ffmpegExe = getFfmpegPath();
+  const outPath = path.join(app.getPath('temp'), `clipoda_extracted_subs_${Date.now()}.srt`);
+  return new Promise((resolve) => {
+    execFile(
+      ffmpegExe,
+      ['-y', '-i', filePath, '-map', '0:s:0', '-c:s', 'srt', outPath],
+      { maxBuffer: 10 * 1024 * 1024 },
+      (err) => {
+        if (err || !fs.existsSync(outPath)) {
+          resolve({ success: false, error: 'Could not extract embedded subtitles from video.' });
+        } else {
+          try {
+            const content = fs.readFileSync(outPath, 'utf8');
+            resolve({ success: true, content, filePath: outPath });
+          } catch (e) {
+            resolve({ success: false, error: e.message });
+          }
+        }
+      }
+    );
+  });
 });
 
 // Native file save dialog (e.g. for ZIP or frames)
