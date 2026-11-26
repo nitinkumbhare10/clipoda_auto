@@ -94,7 +94,8 @@ function DualHandleTrimmer({
     const rect = trackRef.current.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const target = clipStart + ratio * clipDuration;
-    if (onSeek) onSeek(target);
+    const clampedTarget = Math.max(trimStart, Math.min(trimEnd, target));
+    if (onSeek) onSeek(Number(clampedTarget.toFixed(2)));
   };
 
   const selectedLength = Math.max(0, trimEnd - trimStart).toFixed(2);
@@ -229,6 +230,7 @@ export function ClipodaVideoClipper({
 
   const videoRef = useRef(null);
   const previewTimerRef = useRef(null);
+  const activePreviewPartRef = useRef(null);
   const toastTimerRef = useRef(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -242,9 +244,9 @@ export function ClipodaVideoClipper({
   // Active clip index being viewed in the deck
   const [activeClipIndex, setActiveClipIndex] = useState(0);
 
-  // Primary clip trim points
+  // Primary clip trim points (strictly clamped to chosen segment duration)
   const [primaryTrimStart, setPrimaryTrimStart] = useState(0);
-  const [primaryTrimEnd, setPrimaryTrimEnd] = useState(10);
+  const [primaryTrimEnd, setPrimaryTrimEnd] = useState(segmentDuration || 10);
 
   // Additional merged clips for this line:
   // Array of { id, clipIndex, clipNumber, clipStart, clipEnd, trimStart, trimEnd }
@@ -316,13 +318,14 @@ export function ClipodaVideoClipper({
     index: 0,
     clipNumber: 1,
     startSec: 0,
-    endSec: 10,
-    durationSec: 10,
+    endSec: segmentDuration || 10,
+    durationSec: segmentDuration || 10,
     formattedStart: '00:00.0',
-    formattedEnd: '00:10.0',
+    formattedEnd: formatSec(segmentDuration || 10),
   };
 
-  const prevActiveLineIndexRef = useRef(activeLineIndex);
+  const prevActiveLineIndexRef = useRef(-1);
+  const hasInitializedRef = useRef(false);
 
   // Sync state when activeLineIndex changes or currentLine changes
   useEffect(() => {
@@ -332,13 +335,25 @@ export function ClipodaVideoClipper({
       clearInterval(previewTimerRef.current);
       previewTimerRef.current = null;
     }
+    activePreviewPartRef.current = null;
     setIsPreviewing(false);
 
     const isLineSwitch = prevActiveLineIndexRef.current !== activeLineIndex;
     prevActiveLineIndexRef.current = activeLineIndex;
 
+    const isFirstInit = !hasInitializedRef.current;
+    if (isFirstInit && (movieSlices.length > 0 || duration > 0)) {
+      hasInitializedRef.current = true;
+    }
+
+    if (isLineSwitch && videoRef.current) {
+      videoRef.current.pause();
+      setIsPlaying(false);
+      setIsPreviewing(false);
+    }
+
     // If staying on the same line and it was unlocked, PRESERVE current clips on screen!
-    if (!isLineSwitch && !currentLine.boundClip) {
+    if (!isLineSwitch && !isFirstInit && !currentLine.boundClip) {
       return;
     }
 
@@ -430,21 +445,44 @@ export function ClipodaVideoClipper({
       setPrimaryTrimStart(slice.startSec);
       setPrimaryTrimEnd(slice.endSec);
       if (videoRef.current) {
+        videoRef.current.pause();
         videoRef.current.currentTime = slice.startSec;
       }
-      showConfirmationToast(`Switched to Clip #${slice.clipNumber}`, 'info');
+      setIsPlaying(false);
+      setIsPreviewing(false);
+      if (previewTimerRef.current) {
+        clearInterval(previewTimerRef.current);
+        previewTimerRef.current = null;
+      }
+      activePreviewPartRef.current = null;
+      showConfirmationToast(`Switched to Clip #${slice.clipNumber} (${slice.durationSec}s)`, 'info');
     }
   }, [movieSlices, showConfirmationToast]);
 
-  // Track playback time and loop check within active clip
+  // Track playback time and enforce strict clip boundaries
   const handleTimeUpdate = () => {
     if (!videoRef.current) return;
     const t = videoRef.current.currentTime;
     setCurrentTime(t);
 
-    if (isLoopingClip && t >= primaryTrimEnd) {
-      videoRef.current.currentTime = primaryTrimStart;
-      videoRef.current.play().catch(() => {});
+    // If currently previewing (single clip or multi-merged):
+    if (isPreviewing && activePreviewPartRef.current) {
+      if (t >= activePreviewPartRef.current.endSec) {
+        activePreviewPartRef.current.advance();
+      }
+      return;
+    }
+
+    // Normal Playback Mode: STRICT boundary clamp (never overflow past selected duration!)
+    if (t >= primaryTrimEnd) {
+      if (isLoopingClip) {
+        videoRef.current.currentTime = primaryTrimStart;
+        videoRef.current.play().catch(() => {});
+      } else {
+        videoRef.current.pause();
+        videoRef.current.currentTime = primaryTrimEnd;
+        setIsPlaying(false);
+      }
     }
   };
 
@@ -457,18 +495,29 @@ export function ClipodaVideoClipper({
 
   const togglePlay = () => {
     if (!videoRef.current) return;
-    if (isPlaying) {
+    if (isPlaying || isPreviewing) {
       videoRef.current.pause();
       setIsPlaying(false);
       setIsPreviewing(false);
-      if (previewTimerRef.current) clearInterval(previewTimerRef.current);
+      if (previewTimerRef.current) {
+        clearInterval(previewTimerRef.current);
+        previewTimerRef.current = null;
+      }
+      activePreviewPartRef.current = null;
     } else {
+      // If currentTime is at or beyond the trim end, or before trim start, restart from start of clip
+      if (
+        videoRef.current.currentTime >= primaryTrimEnd ||
+        videoRef.current.currentTime < primaryTrimStart
+      ) {
+        videoRef.current.currentTime = primaryTrimStart;
+      }
       videoRef.current.play().catch(() => {});
       setIsPlaying(true);
     }
   };
 
-  // Preview trimmed clip (handles single cut or multiple merged parts sequentially)
+  // Preview trimmed clip (strictly handles single cut or multiple merged parts sequentially)
   const handlePreviewClip = () => {
     if (!videoRef.current) return;
 
@@ -476,40 +525,72 @@ export function ClipodaVideoClipper({
       clearInterval(previewTimerRef.current);
       previewTimerRef.current = null;
     }
+    activePreviewPartRef.current = null;
 
     const segmentsToPlay = [
       { startSec: primaryTrimStart, endSec: primaryTrimEnd },
       ...mergedClips.map((c) => ({ startSec: c.trimStart, endSec: c.trimEnd })),
-    ];
+    ].filter((s) => s.endSec > s.startSec);
+
+    if (segmentsToPlay.length === 0) return;
 
     let currentPartIdx = 0;
-    const playCurrentPart = () => {
-      if (currentPartIdx >= segmentsToPlay.length) {
+
+    const stopPreview = () => {
+      if (previewTimerRef.current) {
+        clearInterval(previewTimerRef.current);
+        previewTimerRef.current = null;
+      }
+      activePreviewPartRef.current = null;
+      if (videoRef.current) {
         videoRef.current.pause();
         videoRef.current.currentTime = segmentsToPlay[0].startSec;
-        setIsPlaying(false);
-        setIsPreviewing(false);
-        if (previewTimerRef.current) clearInterval(previewTimerRef.current);
+      }
+      setIsPlaying(false);
+      setIsPreviewing(false);
+    };
+
+    const advanceToNextPart = () => {
+      currentPartIdx++;
+      if (currentPartIdx >= segmentsToPlay.length) {
+        stopPreview();
+      } else {
+        playCurrentPart();
+      }
+    };
+
+    const playCurrentPart = () => {
+      if (currentPartIdx >= segmentsToPlay.length) {
+        stopPreview();
         return;
       }
 
       const activePart = segmentsToPlay[currentPartIdx];
-      videoRef.current.currentTime = activePart.startSec;
-      videoRef.current.play().catch(() => {});
-      setIsPlaying(true);
-      setIsPreviewing(true);
+      activePreviewPartRef.current = {
+        ...activePart,
+        advance: advanceToNextPart,
+      };
 
-      if (previewTimerRef.current) clearInterval(previewTimerRef.current);
+      if (videoRef.current) {
+        videoRef.current.currentTime = activePart.startSec;
+        videoRef.current.play().catch(() => {});
+        setIsPlaying(true);
+        setIsPreviewing(true);
+      }
+
+      if (previewTimerRef.current) {
+        clearInterval(previewTimerRef.current);
+      }
+
       previewTimerRef.current = setInterval(() => {
         if (!videoRef.current) {
-          clearInterval(previewTimerRef.current);
+          stopPreview();
           return;
         }
         if (videoRef.current.currentTime >= activePart.endSec) {
-          currentPartIdx++;
-          playCurrentPart();
+          advanceToNextPart();
         }
-      }, 35);
+      }, 25);
     };
 
     const totalDur = segmentsToPlay.reduce((acc, p) => acc + (p.endSec - p.startSec), 0).toFixed(1);
@@ -557,8 +638,16 @@ export function ClipodaVideoClipper({
       setPrimaryTrimStart(activeClip.startSec);
       setPrimaryTrimEnd(activeClip.endSec);
       if (videoRef.current) {
+        videoRef.current.pause();
         videoRef.current.currentTime = activeClip.startSec;
       }
+      setIsPlaying(false);
+      setIsPreviewing(false);
+      if (previewTimerRef.current) {
+        clearInterval(previewTimerRef.current);
+        previewTimerRef.current = null;
+      }
+      activePreviewPartRef.current = null;
     }
     showConfirmationToast(`✕ Removed clips for Line ${displayLineNum}`, 'unlock');
   };
