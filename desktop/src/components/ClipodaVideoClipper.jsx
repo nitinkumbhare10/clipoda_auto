@@ -261,6 +261,7 @@ export function ClipodaVideoClipper({
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(project?.videoDuration || 0);
 
   // Keep duration synchronized if project duration updates or loads
