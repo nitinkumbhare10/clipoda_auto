@@ -224,7 +224,15 @@ export function ClipodaVideoClipper({
   isExporting,
   exportProgress,
 }) {
-  const currentLine = lines[activeLineIndex] || lines[0];
+  const safeLines = Array.isArray(lines) && lines.length > 0 ? lines : [];
+  const currentLine = safeLines[activeLineIndex] || safeLines[0] || {
+    id: 'line_0',
+    index: 0,
+    startTimeMs: 0,
+    endTimeMs: (segmentDuration || 5) * 1000,
+    text: 'Line 1 Dialogue',
+    boundClip: null,
+  };
 
   // Guarantee line number is NEVER NaN
   const displayLineIndex =
@@ -232,6 +240,11 @@ export function ClipodaVideoClipper({
       ? currentLine.index
       : activeLineIndex;
   const displayLineNum = displayLineIndex + 1;
+
+  const currentLineText =
+    currentLine?.text && currentLine.text.trim()
+      ? currentLine.text.trim()
+      : `Line ${displayLineNum} Dialogue`;
 
   const videoRef = useRef(null);
   const previewTimerRef = useRef(null);
@@ -344,15 +357,16 @@ export function ClipodaVideoClipper({
 
   // Filtered lines for the Line Grid Modal
   const filteredLines = useMemo(() => {
-    return lines
+    return safeLines
       .map((line, origIdx) => ({ line, origIdx }))
       .filter(({ line, origIdx }) => {
         const lNum = (typeof line.index === 'number' && !isNaN(line.index) ? line.index : origIdx) + 1;
+        const textVal = (line.text && line.text.trim()) ? line.text.trim() : `Line ${lNum} Dialogue`;
         // Search filter
         if (lineGridSearch.trim()) {
           const q = lineGridSearch.trim().toLowerCase();
           const matchNum = lNum.toString().includes(q) || `line ${lNum}`.includes(q);
-          const matchText = (line.text || '').toLowerCase().includes(q);
+          const matchText = textVal.toLowerCase().includes(q);
           if (!matchNum && !matchText) return false;
         }
         // Category filter
@@ -360,7 +374,7 @@ export function ClipodaVideoClipper({
         if (lineGridFilter === 'unbound') return !line.boundClip;
         return true;
       });
-  }, [lines, lineGridSearch, lineGridFilter]);
+  }, [safeLines, lineGridSearch, lineGridFilter]);
 
   // Filtered slices for the Clip Grid Modal
   const filteredMovieSlices = useMemo(() => {
@@ -491,76 +505,56 @@ export function ClipodaVideoClipper({
     }
   }, [activeLineIndex, currentLine?.id, subStartSec, segmentDuration, lines, movieSlices.length]);
 
-  // Frame-accurate seek & play helper that strictly waits for video decoder seeked event
-  // and requestVideoFrameCallback to avoid dropped initial frames or audio-lead freezes on large files
+  // Instant frame seek & play helper without artificial delays or hanging callbacks
   const seekAndPlay = useCallback((targetTime, onPlaybackStarted) => {
     if (!videoRef.current) return;
     const vid = videoRef.current;
 
     const doPlay = () => {
-      // Restore audio mute setting once frame is on screen
       vid.muted = exportMuteAudio;
-      vid
-        .play()
-        .then(() => {
-          setIsPlaying(true);
-          if (onPlaybackStarted) onPlaybackStarted();
-        })
-        .catch((err) => {
-          console.warn('Playback interrupted:', err);
-        });
+      const playPromise = vid.play();
+      if (playPromise !== undefined) {
+        playPromise
+          .then(() => {
+            setIsPlaying(true);
+            if (onPlaybackStarted) onPlaybackStarted();
+          })
+          .catch((err) => {
+            console.warn('Playback interrupted:', err);
+          });
+      }
     };
 
-    // If playhead is already virtually at target time and decoder is NOT seeking:
-    if (Math.abs(vid.currentTime - targetTime) < 0.04 && !vid.seeking) {
+    // If playhead is already at target time and not seeking, play immediately!
+    if (Math.abs(vid.currentTime - targetTime) < 0.05 && !vid.seeking) {
       doPlay();
       return;
     }
 
-    // Always pause first during seek so audio clock does NOT advance before frames decode!
-    vid.pause();
-    // Temporarily mute during seek so audio clock cannot run ahead while video decoder catches up
-    vid.muted = true;
-    setIsPlaying(false);
-
     let finished = false;
     let fallbackTimer = null;
 
-    const startWhenRendered = () => {
+    const onSeeked = () => {
       if (finished) return;
       finished = true;
+      vid.removeEventListener('seeked', onSeeked);
       if (fallbackTimer) clearTimeout(fallbackTimer);
       setCurrentTime(vid.currentTime);
       doPlay();
     };
 
-    const onSeeked = () => {
-      vid.removeEventListener('seeked', onSeeked);
-      // If requestVideoFrameCallback is available, wait until the decoded frame is presented on screen!
-      if ('requestVideoFrameCallback' in vid) {
-        vid.requestVideoFrameCallback(() => {
-          startWhenRendered();
-        });
-      } else {
-        startWhenRendered();
-      }
-    };
-
     vid.addEventListener('seeked', onSeeked, { once: true });
 
-    // Fallback: if decoder takes longer than 2.5s, start playback safely
+    // Fast 150ms fallback to ensure video never hangs
     fallbackTimer = setTimeout(() => {
       if (finished) return;
       finished = true;
       vid.removeEventListener('seeked', onSeeked);
       doPlay();
-    }, 2500);
+    }, 150);
 
-    // Only set currentTime if not already at target
-    if (Math.abs(vid.currentTime - targetTime) >= 0.04) {
-      vid.currentTime = targetTime;
-      setCurrentTime(targetTime);
-    }
+    vid.currentTime = targetTime;
+    setCurrentTime(targetTime);
   }, [exportMuteAudio]);
 
   // When activeClip changes (via navigation or selector), snap primary trim points
@@ -612,8 +606,8 @@ export function ClipodaVideoClipper({
         seekAndPlay(primaryTrimStart);
       } else {
         videoRef.current.pause();
-        videoRef.current.currentTime = primaryTrimEnd;
-        setCurrentTime(primaryTrimEnd);
+        videoRef.current.currentTime = primaryTrimStart;
+        setCurrentTime(primaryTrimStart);
         setIsPlaying(false);
       }
     }
@@ -825,7 +819,7 @@ export function ClipodaVideoClipper({
       );
 
       // Auto-advance to next line for rapid clipping workflow
-      if (activeLineIndex < lines.length - 1) {
+      if (activeLineIndex < safeLines.length - 1) {
         setTimeout(() => {
           onSelectLine(activeLineIndex + 1);
         }, 180);
@@ -860,9 +854,9 @@ export function ClipodaVideoClipper({
       if ((isSpace || isCtrl) && (e.key === 'ArrowRight' || e.key === 'ArrowDown')) {
         e.preventDefault();
         spaceNavigatedRef.current = true;
-        if (activeLineIndex < lines.length - 1) {
+        if (activeLineIndex < safeLines.length - 1) {
           onSelectLine(activeLineIndex + 1);
-          showConfirmationToast(`Next Line (${activeLineIndex + 2}/${lines.length})`, 'nav');
+          showConfirmationToast(`Next Line (${activeLineIndex + 2}/${safeLines.length})`, 'nav');
         }
         return;
       }
@@ -873,7 +867,7 @@ export function ClipodaVideoClipper({
         spaceNavigatedRef.current = true;
         if (activeLineIndex > 0) {
           onSelectLine(activeLineIndex - 1);
-          showConfirmationToast(`Previous Line (${activeLineIndex}/${lines.length})`, 'nav');
+          showConfirmationToast(`Previous Line (${activeLineIndex}/${safeLines.length})`, 'nav');
         }
         return;
       }
@@ -938,7 +932,7 @@ export function ClipodaVideoClipper({
     };
   }, [
     activeLineIndex,
-    lines.length,
+    safeLines.length,
     activeClipIndex,
     handleSelectClipIndex,
     isPlaying,
@@ -951,7 +945,7 @@ export function ClipodaVideoClipper({
     togglePlay,
   ]);
 
-  const boundCount = lines.filter((l) => !!l.boundClip).length;
+  const boundCount = safeLines.filter((l) => !!l.boundClip).length;
   const primaryDuration = Math.max(0, primaryTrimEnd - primaryTrimStart).toFixed(2);
   const totalMergedDuration = (
     Number(primaryDuration) +
@@ -1236,8 +1230,96 @@ export function ClipodaVideoClipper({
               </button>
             </div>
 
-            {/* Right: Matched Counter Badge & Visual Line Grid Modal Trigger */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            {/* Right: Line Navigator & Fancy Grid Selector Trigger */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              {/* Previous Line Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeLineIndex > 0) onSelectLine(activeLineIndex - 1);
+                }}
+                disabled={activeLineIndex === 0}
+                className="studio-nav-btn"
+                title="Previous Line (Shortcut: Space + ←)"
+              >
+                <ChevronLeft size={16} />
+              </button>
+
+              {/* Line Grid Modal Trigger Button */}
+              <button
+                type="button"
+                onClick={() => setShowLineGridModal(true)}
+                className="studio-grid-trigger-btn"
+                style={{
+                  borderColor: isCurrentLineLocked ? 'rgba(16, 185, 129, 0.7)' : 'rgba(56, 189, 248, 0.5)',
+                  background: isCurrentLineLocked ? 'rgba(16, 185, 129, 0.12)' : '#161b22',
+                  boxShadow: isCurrentLineLocked ? '0 0 14px rgba(16, 185, 129, 0.2)' : '0 2px 10px rgba(0,0,0,0.3)',
+                }}
+                title="Open visual Script Lines Grid (search & jump to any line)"
+              >
+                <Grid size={14} color={isCurrentLineLocked ? '#10b981' : '#38bdf8'} />
+                <span style={{ fontWeight: '800', color: isCurrentLineLocked ? '#10b981' : '#f0f6fc' }}>
+                  Line {displayLineNum}
+                </span>
+                {isCurrentLineLocked ? (
+                  <span
+                    style={{
+                      fontSize: '10px',
+                      background: '#10b981',
+                      color: '#ffffff',
+                      padding: '2px 6px',
+                      borderRadius: '4px',
+                      fontWeight: '800',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '3px',
+                    }}
+                  >
+                    ✓ Locked
+                  </span>
+                ) : (
+                  <span
+                    style={{
+                      fontSize: '10px',
+                      background: 'rgba(255, 255, 255, 0.08)',
+                      color: '#94a3b8',
+                      padding: '2px 5px',
+                      borderRadius: '4px',
+                      fontWeight: '600',
+                    }}
+                  >
+                    Open
+                  </span>
+                )}
+                <span
+                  style={{
+                    fontSize: '12px',
+                    color: isCurrentLineLocked ? '#d1fae5' : '#e2e8f0',
+                    maxWidth: '220px',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    fontWeight: '500',
+                  }}
+                >
+                  "{currentLineText}"
+                </span>
+                <ChevronDown size={14} color={isCurrentLineLocked ? '#10b981' : '#38bdf8'} style={{ marginLeft: '4px' }} />
+              </button>
+
+              {/* Next Line Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeLineIndex < safeLines.length - 1) onSelectLine(activeLineIndex + 1);
+                }}
+                disabled={activeLineIndex >= safeLines.length - 1}
+                className="studio-nav-btn"
+                title="Next Line (Shortcut: Space + →)"
+              >
+                <ChevronRight size={16} />
+              </button>
+
               {/* Matched Lines Counter Badge */}
               <div
                 style={{
@@ -1246,7 +1328,7 @@ export function ClipodaVideoClipper({
                   gap: '6px',
                   padding: '5px 10px',
                   borderRadius: '8px',
-                  background: boundCount === lines.length && boundCount > 0
+                  background: boundCount === safeLines.length && boundCount > 0
                     ? 'rgba(16, 185, 129, 0.22)'
                     : 'rgba(16, 185, 129, 0.12)',
                   border: '1px solid rgba(16, 185, 129, 0.4)',
@@ -1254,55 +1336,14 @@ export function ClipodaVideoClipper({
                   fontSize: '12px',
                   fontWeight: '800',
                   letterSpacing: '0.2px',
+                  cursor: 'pointer',
                 }}
-                title={`${boundCount} out of ${lines.length} lines have video clips locked`}
+                onClick={() => setShowLineGridModal(true)}
+                title={`${boundCount} out of ${safeLines.length} lines have video clips locked (Click to open lines grid)`}
               >
                 <CheckCircle2 size={14} />
-                <span>{boundCount}/{lines.length} Matched</span>
+                <span>{boundCount}/{safeLines.length} Matched</span>
               </div>
-
-              {/* Line Grid Modal Trigger Button */}
-              <button
-                type="button"
-                onClick={() => setShowLineGridModal(true)}
-                className="studio-grid-trigger-btn"
-                style={{
-                  borderColor: isCurrentLineLocked ? 'rgba(16, 185, 129, 0.6)' : 'rgba(56, 189, 248, 0.4)',
-                  background: isCurrentLineLocked ? 'rgba(16, 185, 129, 0.1)' : '#161b22',
-                }}
-                title="Open visual Script Lines Grid (search & jump to any line)"
-              >
-                <Grid size={14} color={isCurrentLineLocked ? '#10b981' : '#38bdf8'} />
-                <span style={{ fontWeight: '700', color: isCurrentLineLocked ? '#10b981' : '#f0f6fc' }}>
-                  Line {displayLineNum}
-                </span>
-                {isCurrentLineLocked && (
-                  <span
-                    style={{
-                      fontSize: '10px',
-                      background: '#10b981',
-                      color: '#ffffff',
-                      padding: '1px 5px',
-                      borderRadius: '4px',
-                      fontWeight: '800',
-                    }}
-                  >
-                    ✓
-                  </span>
-                )}
-                <span
-                  style={{
-                    fontSize: '11px',
-                    color: '#94a3b8',
-                    maxWidth: '120px',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {currentLine?.text ? `"${currentLine.text.slice(0, 18)}..."` : ''}
-                </span>
-              </button>
             </div>
           </div>
 
@@ -1332,7 +1373,7 @@ export function ClipodaVideoClipper({
               <button
                 type="button"
                 className={`action-save-btn ${
-                  boundCount === lines.length && boundCount > 0 ? 'btn-save-green' : 'btn-save-red'
+                  boundCount === safeLines.length && boundCount > 0 ? 'btn-save-green' : 'btn-save-red'
                 }`}
                 disabled={isExporting || boundCount === 0}
                 onClick={() =>
@@ -1348,7 +1389,7 @@ export function ClipodaVideoClipper({
                 <span>
                   {isExporting
                     ? `Exporting (${exportProgress?.percent || 0}%)...`
-                    : `Export Clips (${boundCount}/${lines.length})`}
+                    : `Export Clips (${boundCount}/${safeLines.length})`}
                 </span>
               </button>
 
@@ -1583,7 +1624,7 @@ export function ClipodaVideoClipper({
               transition: 'all 0.25s ease',
             }}
           >
-            {/* Dialogue Card Header with Previous & Next Line Navigation */}
+            {/* Dialogue Card Header with Previous, Dropdown Selector, & Next Navigation */}
             <div
               style={{
                 display: 'flex',
@@ -1605,7 +1646,7 @@ export function ClipodaVideoClipper({
                   display: 'flex',
                   alignItems: 'center',
                   gap: '4px',
-                  padding: '5px 12px',
+                  padding: '6px 12px',
                   background: activeLineIndex === 0 ? 'rgba(255, 255, 255, 0.03)' : '#161b22',
                   color: activeLineIndex === 0 ? '#475569' : '#38bdf8',
                   border: activeLineIndex === 0 ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid rgba(56, 189, 248, 0.4)',
@@ -1621,43 +1662,71 @@ export function ClipodaVideoClipper({
                 <span>Prev Line</span>
               </button>
 
-              {/* Center Line Badge with Lock Status */}
+              {/* Center Line Selector: Direct Dropdown Switcher + Status Badges */}
               <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   gap: '8px',
+                  flexWrap: 'wrap',
                 }}
               >
-                <div
-                  style={{
-                    fontSize: '14px',
-                    color: isCurrentLineLocked ? '#10b981' : '#38bdf8',
-                    letterSpacing: '0.4px',
-                    fontWeight: '800',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
-                  {isCurrentLineLocked && <CheckCircle2 size={16} color="#10b981" />}
-                  <span>Line {displayLineNum} of {lines.length}</span>
-                  {isCurrentLineLocked && (
-                    <span
-                      style={{
-                        fontSize: '11px',
-                        background: '#10b981',
-                        color: '#ffffff',
-                        padding: '2px 8px',
-                        borderRadius: '6px',
-                        fontWeight: '700',
-                        letterSpacing: '0.2px',
-                      }}
-                    >
-                      Locked ✓
-                    </span>
-                  )}
+                {/* Direct Line Switcher Dropdown */}
+                <div style={{ position: 'relative' }}>
+                  <select
+                    value={activeLineIndex}
+                    onChange={(e) => onSelectLine(Number(e.target.value))}
+                    style={{
+                      background: '#161b22',
+                      color: isCurrentLineLocked ? '#10b981' : '#38bdf8',
+                      border: isCurrentLineLocked ? '1.5px solid #10b981' : '1.5px solid rgba(56, 189, 248, 0.5)',
+                      borderRadius: '8px',
+                      padding: '5px 28px 5px 10px',
+                      fontSize: '13px',
+                      fontWeight: '800',
+                      cursor: 'pointer',
+                      appearance: 'none',
+                      outline: 'none',
+                    }}
+                    title="Quickly switch to any line"
+                  >
+                    {safeLines.map((l, idx) => {
+                      const num = (typeof l.index === 'number' && !isNaN(l.index) ? l.index : idx) + 1;
+                      const lockedMark = l.boundClip ? '✓ ' : '';
+                      const snippet = l.text ? ` - "${l.text.slice(0, 32)}..."` : '';
+                      return (
+                        <option key={l.id || idx} value={idx}>
+                          {lockedMark}Line {num}{snippet}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <ChevronDown
+                    size={14}
+                    color={isCurrentLineLocked ? '#10b981' : '#38bdf8'}
+                    style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+                  />
                 </div>
+
+                {isCurrentLineLocked && (
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      background: '#10b981',
+                      color: '#ffffff',
+                      padding: '3px 8px',
+                      borderRadius: '6px',
+                      fontWeight: '800',
+                      letterSpacing: '0.2px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                    }}
+                  >
+                    <CheckCircle2 size={13} />
+                    Locked ✓
+                  </span>
+                )}
 
                 {currentLine.endTimeMs != null && currentLine.startTimeMs != null && (
                   <span
@@ -1667,7 +1736,7 @@ export function ClipodaVideoClipper({
                       fontFamily: 'monospace',
                       fontWeight: '600',
                       background: 'rgba(0, 0, 0, 0.3)',
-                      padding: '2px 7px',
+                      padding: '3px 8px',
                       borderRadius: '4px',
                     }}
                   >
@@ -1680,21 +1749,21 @@ export function ClipodaVideoClipper({
               <button
                 type="button"
                 onClick={() => {
-                  if (activeLineIndex < lines.length - 1) onSelectLine(activeLineIndex + 1);
+                  if (activeLineIndex < safeLines.length - 1) onSelectLine(activeLineIndex + 1);
                 }}
-                disabled={activeLineIndex >= lines.length - 1}
+                disabled={activeLineIndex >= safeLines.length - 1}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   gap: '4px',
-                  padding: '5px 12px',
-                  background: activeLineIndex >= lines.length - 1 ? 'rgba(255, 255, 255, 0.03)' : '#161b22',
-                  color: activeLineIndex >= lines.length - 1 ? '#475569' : '#38bdf8',
-                  border: activeLineIndex >= lines.length - 1 ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid rgba(56, 189, 248, 0.4)',
+                  padding: '6px 12px',
+                  background: activeLineIndex >= safeLines.length - 1 ? 'rgba(255, 255, 255, 0.03)' : '#161b22',
+                  color: activeLineIndex >= safeLines.length - 1 ? '#475569' : '#38bdf8',
+                  border: activeLineIndex >= safeLines.length - 1 ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid rgba(56, 189, 248, 0.4)',
                   borderRadius: '8px',
                   fontSize: '12px',
                   fontWeight: '700',
-                  cursor: activeLineIndex >= lines.length - 1 ? 'not-allowed' : 'pointer',
+                  cursor: activeLineIndex >= safeLines.length - 1 ? 'not-allowed' : 'pointer',
                   transition: 'all 0.15s ease',
                 }}
                 title="Go to next dialogue line (Shortcut: Space + →)"
@@ -1704,20 +1773,47 @@ export function ClipodaVideoClipper({
               </button>
             </div>
 
-            {/* Lines ka text bada lagna chahiye */}
-            <p
-              className="dialogue-text"
-              style={{
-                margin: 0,
-                fontSize: '20px',
-                color: isCurrentLineLocked ? '#f0fdf4' : '#f0f6fc',
-                fontWeight: '600',
-                lineHeight: '1.5',
-                letterSpacing: '0.2px',
-              }}
-            >
-              "{currentLine.text}"
-            </p>
+            {/* Label & Dialogue Text (Big, bold, high contrast) */}
+            <div style={{ marginTop: '8px' }}>
+              <div
+                style={{
+                  fontSize: '10.5px',
+                  fontWeight: '800',
+                  letterSpacing: '1px',
+                  textTransform: 'uppercase',
+                  color: isCurrentLineLocked ? '#10b981' : '#38bdf8',
+                  marginBottom: '6px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                }}
+              >
+                <span>Dialogue Script / Subtitle:</span>
+                {safeLines.length > 0 && (
+                  <span style={{ color: '#64748b', fontWeight: '600' }}>
+                    ({displayLineNum} of {safeLines.length})
+                  </span>
+                )}
+              </div>
+
+              <div
+                style={{
+                  padding: '14px 18px',
+                  background: isCurrentLineLocked ? 'rgba(16, 185, 129, 0.08)' : 'rgba(0, 0, 0, 0.35)',
+                  border: isCurrentLineLocked ? '1.5px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(255, 255, 255, 0.1)',
+                  borderRadius: '10px',
+                  fontSize: '22px',
+                  fontWeight: '700',
+                  color: isCurrentLineLocked ? '#4ade80' : '#ffffff',
+                  lineHeight: '1.5',
+                  letterSpacing: '0.2px',
+                  wordBreak: 'break-word',
+                  whiteSpace: 'pre-wrap',
+                }}
+              >
+                "{currentLineText}"
+              </div>
+            </div>
           </div>
 
           {/* 2. TRIM SLIDER (Dual-Handle Trimmer) */}
@@ -2141,7 +2237,7 @@ export function ClipodaVideoClipper({
               <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
                 <div style={{ textAlign: 'right' }}>
                   <div style={{ fontSize: '13px', fontWeight: '800', color: '#10b981' }}>
-                    {boundCount} / {lines.length} Lines Matched ({lines.length > 0 ? Math.round((boundCount / lines.length) * 100) : 0}%)
+                    {boundCount} / {safeLines.length} Lines Matched ({safeLines.length > 0 ? Math.round((boundCount / safeLines.length) * 100) : 0}%)
                   </div>
                   <div
                     style={{
@@ -2156,7 +2252,7 @@ export function ClipodaVideoClipper({
                     <div
                       style={{
                         height: '100%',
-                        width: `${lines.length > 0 ? (boundCount / lines.length) * 100 : 0}%`,
+                        width: `${safeLines.length > 0 ? (boundCount / safeLines.length) * 100 : 0}%`,
                         background: '#10b981',
                         borderRadius: '3px',
                         transition: 'width 0.3s ease',
@@ -2214,7 +2310,7 @@ export function ClipodaVideoClipper({
                     color: lineGridFilter === 'all' ? '#38bdf8' : '#8b949e',
                   }}
                 >
-                  All ({lines.length})
+                  All ({safeLines.length})
                 </button>
                 <button
                   type="button"
@@ -2246,7 +2342,7 @@ export function ClipodaVideoClipper({
                     color: lineGridFilter === 'unbound' ? '#f59e0b' : '#8b949e',
                   }}
                 >
-                  ○ Unmatched ({lines.length - boundCount})
+                  ○ Unmatched ({safeLines.length - boundCount})
                 </button>
               </div>
             </div>
@@ -2257,7 +2353,7 @@ export function ClipodaVideoClipper({
                 flex: 1,
                 overflowY: 'auto',
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
                 gap: '10px',
                 paddingRight: '6px',
               }}
@@ -2271,6 +2367,7 @@ export function ClipodaVideoClipper({
                   const lNum = (typeof line.index === 'number' && !isNaN(line.index) ? line.index : origIdx) + 1;
                   const isSelected = origIdx === activeLineIndex;
                   const isLocked = !!line.boundClip;
+                  const lineDialogue = line.text && line.text.trim() ? line.text.trim() : `Line ${lNum} Dialogue`;
 
                   return (
                     <div
@@ -2349,16 +2446,18 @@ export function ClipodaVideoClipper({
                         <p
                           style={{
                             margin: 0,
-                            fontSize: '13px',
-                            color: isLocked ? '#d1fae5' : '#cbd5e1',
-                            lineHeight: '1.45',
+                            fontSize: '13.5px',
+                            fontWeight: '600',
+                            color: isLocked ? '#f0fdf4' : '#f8fafc',
+                            lineHeight: '1.5',
                             display: '-webkit-box',
-                            WebkitLineClamp: 2,
+                            WebkitLineClamp: 3,
                             WebkitBoxOrient: 'vertical',
                             overflow: 'hidden',
+                            wordBreak: 'break-word',
                           }}
                         >
-                          "{line.text}"
+                          "{lineDialogue}"
                         </p>
                       </div>
 
@@ -2498,7 +2597,7 @@ export function ClipodaVideoClipper({
                 filteredMovieSlices.map((slice) => {
                   const isSelected = slice.index === activeClipIndex;
                   // Check if this clip is bound to any line
-                  const boundLine = lines.find(
+                  const boundLine = safeLines.find(
                     (l) => l.boundClip?.clipIndex === slice.index ||
                            l.boundClip?.segments?.some((seg) => seg.clipIndex === slice.index)
                   );

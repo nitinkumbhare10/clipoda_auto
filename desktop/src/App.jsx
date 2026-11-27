@@ -194,7 +194,7 @@ export default function App() {
             endTimeMs: raw.endMs ?? (raw.endTimeMs || (raw.startMs || 0) + 2500),
             formattedStart: SubtitleParser.formatMs(raw.startMs ?? (raw.startTimeMs || 0)),
             formattedEnd: SubtitleParser.formatMs(raw.endMs ?? (raw.endTimeMs || (raw.startMs || 0) + 2500)),
-            text: raw.text || '',
+            text: (raw.text && raw.text.trim()) ? raw.text.trim() : `Line ${idx + 1} Dialogue`,
             boundClip: null,
           }));
         }
