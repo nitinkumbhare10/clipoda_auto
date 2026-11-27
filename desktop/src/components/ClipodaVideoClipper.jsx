@@ -24,6 +24,8 @@ import {
   Volume2,
   VolumeX,
   FlipHorizontal,
+  Search,
+  Grid,
 } from 'lucide-react';
 
 /**
@@ -107,7 +109,7 @@ function DualHandleTrimmer({
     <div className="clip-editor-card">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span style={{ fontSize: '12px', fontWeight: '700', color: '#c084fc' }}>
+          <span style={{ fontSize: '12px', fontWeight: '700', color: '#38bdf8' }}>
             {label || `Clip #${clipNumber}`}
           </span>
         </div>
@@ -246,6 +248,13 @@ export function ClipodaVideoClipper({
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [showMergePickerModal, setShowMergePickerModal] = useState(false);
 
+  // Fancy Grid Selectors State (replaces boring dropdowns with visual grids)
+  const [showClipGridModal, setShowClipGridModal] = useState(false);
+  const [clipGridSearch, setClipGridSearch] = useState('');
+  const [showLineGridModal, setShowLineGridModal] = useState(false);
+  const [lineGridSearch, setLineGridSearch] = useState('');
+  const [lineGridFilter, setLineGridFilter] = useState('all'); // 'all' | 'locked' | 'unbound'
+
   // Active clip index being viewed in the deck
   const [activeClipIndex, setActiveClipIndex] = useState(0);
 
@@ -332,6 +341,40 @@ export function ClipodaVideoClipper({
     formattedStart: '00:00.0',
     formattedEnd: formatSec(segmentDuration || 5),
   };
+
+  // Filtered lines for the Line Grid Modal
+  const filteredLines = useMemo(() => {
+    return lines
+      .map((line, origIdx) => ({ line, origIdx }))
+      .filter(({ line, origIdx }) => {
+        const lNum = (typeof line.index === 'number' && !isNaN(line.index) ? line.index : origIdx) + 1;
+        // Search filter
+        if (lineGridSearch.trim()) {
+          const q = lineGridSearch.trim().toLowerCase();
+          const matchNum = lNum.toString().includes(q) || `line ${lNum}`.includes(q);
+          const matchText = (line.text || '').toLowerCase().includes(q);
+          if (!matchNum && !matchText) return false;
+        }
+        // Category filter
+        if (lineGridFilter === 'locked') return !!line.boundClip;
+        if (lineGridFilter === 'unbound') return !line.boundClip;
+        return true;
+      });
+  }, [lines, lineGridSearch, lineGridFilter]);
+
+  // Filtered slices for the Clip Grid Modal
+  const filteredMovieSlices = useMemo(() => {
+    if (!clipGridSearch.trim()) return movieSlices;
+    const q = clipGridSearch.trim().toLowerCase();
+    return movieSlices.filter((s) => {
+      return (
+        s.clipNumber.toString().includes(q) ||
+        `clip #${s.clipNumber}`.toLowerCase().includes(q) ||
+        s.startSec.toString().includes(q) ||
+        s.endSec.toString().includes(q)
+      );
+    });
+  }, [movieSlices, clipGridSearch]);
 
   const prevActiveLineIndexRef = useRef(-1);
   const hasInitializedRef = useRef(false);
@@ -449,12 +492,14 @@ export function ClipodaVideoClipper({
   }, [activeLineIndex, currentLine?.id, subStartSec, segmentDuration, lines, movieSlices.length]);
 
   // Frame-accurate seek & play helper that strictly waits for video decoder seeked event
-  // to avoid dropped initial frames, audio desync, or 3-4 second visual freezes
+  // and requestVideoFrameCallback to avoid dropped initial frames or audio-lead freezes on large files
   const seekAndPlay = useCallback((targetTime, onPlaybackStarted) => {
     if (!videoRef.current) return;
     const vid = videoRef.current;
 
     const doPlay = () => {
+      // Restore audio mute setting once frame is on screen
+      vid.muted = exportMuteAudio;
       vid
         .play()
         .then(() => {
@@ -474,39 +519,49 @@ export function ClipodaVideoClipper({
 
     // Always pause first during seek so audio clock does NOT advance before frames decode!
     vid.pause();
+    // Temporarily mute during seek so audio clock cannot run ahead while video decoder catches up
+    vid.muted = true;
     setIsPlaying(false);
 
     let finished = false;
     let fallbackTimer = null;
 
-    const onSeeked = () => {
+    const startWhenRendered = () => {
       if (finished) return;
       finished = true;
-      vid.removeEventListener('seeked', onSeeked);
       if (fallbackTimer) clearTimeout(fallbackTimer);
       setCurrentTime(vid.currentTime);
       doPlay();
     };
 
+    const onSeeked = () => {
+      vid.removeEventListener('seeked', onSeeked);
+      // If requestVideoFrameCallback is available, wait until the decoded frame is presented on screen!
+      if ('requestVideoFrameCallback' in vid) {
+        vid.requestVideoFrameCallback(() => {
+          startWhenRendered();
+        });
+      } else {
+        startWhenRendered();
+      }
+    };
+
     vid.addEventListener('seeked', onSeeked, { once: true });
 
-    // Safety fallback: only after 3.5s, and only if decoder is no longer seeking.
-    // NEVER force play while vid.seeking is true!
+    // Fallback: if decoder takes longer than 2.5s, start playback safely
     fallbackTimer = setTimeout(() => {
       if (finished) return;
-      if (!vid.seeking) {
-        finished = true;
-        vid.removeEventListener('seeked', onSeeked);
-        doPlay();
-      }
-    }, 3500);
+      finished = true;
+      vid.removeEventListener('seeked', onSeeked);
+      doPlay();
+    }, 2500);
 
     // Only set currentTime if not already at target
     if (Math.abs(vid.currentTime - targetTime) >= 0.04) {
       vid.currentTime = targetTime;
       setCurrentTime(targetTime);
     }
-  }, []);
+  }, [exportMuteAudio]);
 
   // When activeClip changes (via navigation or selector), snap primary trim points
   const handleSelectClipIndex = useCallback((newIdx) => {
@@ -1034,9 +1089,9 @@ export function ClipodaVideoClipper({
                       style={{
                         fontSize: '11px',
                         fontWeight: '700',
-                        color: '#c084fc',
+                        color: '#38bdf8',
                         background: 'rgba(0, 0, 0, 0.75)',
-                        border: '1px solid rgba(168, 85, 247, 0.6)',
+                        border: '1px solid rgba(56, 189, 248, 0.6)',
                         padding: '3px 8px',
                         borderRadius: '6px',
                         display: 'flex',
@@ -1110,7 +1165,7 @@ export function ClipodaVideoClipper({
             </div>
           </div>
 
-          {/* 2. CLIP SWITCHER & JUMP TO LINE MENU (Under Canvas) */}
+          {/* 2. CLIP SWITCHER & JUMP TO LINE MENU (Under Canvas) - STUDIO GRID SELECTORS */}
           <div
             style={{
               background: '#0d1117',
@@ -1124,56 +1179,130 @@ export function ClipodaVideoClipper({
               gap: '10px',
             }}
           >
-            {/* Current Clip Badge & Dropdown */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span
-                style={{
-                  fontSize: '12px',
-                  fontWeight: '700',
-                  color: '#c084fc',
-                  background: 'rgba(168, 85, 247, 0.15)',
-                  padding: '4px 10px',
-                  borderRadius: '8px',
-                  border: '1px solid rgba(168, 85, 247, 0.3)',
+            {/* Left: Clip Navigator & Visual Grid Modal Trigger */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              {/* Prev Clip Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeClipIndex > 0) handleSelectClipIndex(activeClipIndex - 1);
                 }}
+                disabled={activeClipIndex === 0}
+                className="studio-nav-btn"
+                title="Previous Clip (Shortcut: ←)"
               >
-                Clip #{activeClip.clipNumber}/{movieSlices.length || 1}
-              </span>
+                <ChevronLeft size={16} />
+              </button>
 
-              <select
-                value={activeClipIndex}
-                onChange={(e) => handleSelectClipIndex(Number(e.target.value))}
-                style={{ ...fancySelectStyle, maxWidth: '170px' }}
-                title="Choose any chopped clip (or use ← / → arrow keys)"
+              {/* Clip Grid Modal Trigger Button */}
+              <button
+                type="button"
+                onClick={() => setShowClipGridModal(true)}
+                className="studio-grid-trigger-btn"
+                title="Open visual Clip Grid (browse all chopped movie clips)"
               >
-                {movieSlices.map((s) => (
-                  <option key={s.index} value={s.index} style={fancyOptionStyle}>
-                    Clip #{s.clipNumber} ({s.durationSec}s)
-                  </option>
-                ))}
-              </select>
+                <Film size={15} color="#38bdf8" />
+                <span style={{ fontWeight: '700', color: '#f0f6fc' }}>
+                  Clip #{activeClip.clipNumber}
+                </span>
+                <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                  ({activeClip.durationSec}s)
+                </span>
+                <span
+                  style={{
+                    fontSize: '10.5px',
+                    color: '#64748b',
+                    padding: '2px 6px',
+                    borderRadius: '4px',
+                    background: 'rgba(255, 255, 255, 0.05)',
+                  }}
+                >
+                  {movieSlices.length} total
+                </span>
+                <Grid size={13} color="#38bdf8" style={{ marginLeft: '2px' }} />
+              </button>
+
+              {/* Next Clip Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeClipIndex < movieSlices.length - 1) handleSelectClipIndex(activeClipIndex + 1);
+                }}
+                disabled={activeClipIndex >= movieSlices.length - 1}
+                className="studio-nav-btn"
+                title="Next Clip (Shortcut: →)"
+              >
+                <ChevronRight size={16} />
+              </button>
             </div>
 
-            {/* Jump to Line Selector */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '12px', color: '#38bdf8', fontWeight: '700' }}>
-                Jump:
-              </span>
-              <select
-                value={activeLineIndex}
-                onChange={(e) => onSelectLine(Number(e.target.value))}
-                style={{ ...fancySelectStyle, maxWidth: '220px' }}
-                title="Jump directly to any line in the script"
+            {/* Right: Matched Counter Badge & Visual Line Grid Modal Trigger */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              {/* Matched Lines Counter Badge */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '5px 10px',
+                  borderRadius: '8px',
+                  background: boundCount === lines.length && boundCount > 0
+                    ? 'rgba(16, 185, 129, 0.22)'
+                    : 'rgba(16, 185, 129, 0.12)',
+                  border: '1px solid rgba(16, 185, 129, 0.4)',
+                  color: '#10b981',
+                  fontSize: '12px',
+                  fontWeight: '800',
+                  letterSpacing: '0.2px',
+                }}
+                title={`${boundCount} out of ${lines.length} lines have video clips locked`}
               >
-                {lines.map((l, idx) => {
-                  const lNum = (typeof l.index === 'number' && !isNaN(l.index) ? l.index : idx) + 1;
-                  return (
-                    <option key={l.id || idx} value={idx} style={fancyOptionStyle}>
-                      Line {lNum}: {l.boundClip ? '✓ ' : '○ '} {l.text?.slice(0, 25) || `Line ${lNum}`}
-                    </option>
-                  );
-                })}
-              </select>
+                <CheckCircle2 size={14} />
+                <span>{boundCount}/{lines.length} Matched</span>
+              </div>
+
+              {/* Line Grid Modal Trigger Button */}
+              <button
+                type="button"
+                onClick={() => setShowLineGridModal(true)}
+                className="studio-grid-trigger-btn"
+                style={{
+                  borderColor: isCurrentLineLocked ? 'rgba(16, 185, 129, 0.6)' : 'rgba(56, 189, 248, 0.4)',
+                  background: isCurrentLineLocked ? 'rgba(16, 185, 129, 0.1)' : '#161b22',
+                }}
+                title="Open visual Script Lines Grid (search & jump to any line)"
+              >
+                <Grid size={14} color={isCurrentLineLocked ? '#10b981' : '#38bdf8'} />
+                <span style={{ fontWeight: '700', color: isCurrentLineLocked ? '#10b981' : '#f0f6fc' }}>
+                  Line {displayLineNum}
+                </span>
+                {isCurrentLineLocked && (
+                  <span
+                    style={{
+                      fontSize: '10px',
+                      background: '#10b981',
+                      color: '#ffffff',
+                      padding: '1px 5px',
+                      borderRadius: '4px',
+                      fontWeight: '800',
+                    }}
+                  >
+                    ✓
+                  </span>
+                )}
+                <span
+                  style={{
+                    fontSize: '11px',
+                    color: '#94a3b8',
+                    maxWidth: '120px',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {currentLine?.text ? `"${currentLine.text.slice(0, 18)}..."` : ''}
+                </span>
+              </button>
             </div>
           </div>
 
@@ -1287,14 +1416,14 @@ export function ClipodaVideoClipper({
                     cursor: 'pointer',
                     transition: 'all 0.2s ease',
                     background: exportFlipHorizontal
-                      ? 'rgba(168, 85, 247, 0.25)'
+                      ? 'rgba(56, 189, 248, 0.2)'
                       : 'rgba(255, 255, 255, 0.05)',
-                    color: exportFlipHorizontal ? '#c084fc' : '#94a3b8',
+                    color: exportFlipHorizontal ? '#38bdf8' : '#94a3b8',
                     border: exportFlipHorizontal
-                      ? '1px solid #a855f7'
+                      ? '1px solid #38bdf8'
                       : '1px solid rgba(255, 255, 255, 0.15)',
                     boxShadow: exportFlipHorizontal
-                      ? '0 0 10px rgba(168, 85, 247, 0.3)'
+                      ? '0 0 10px rgba(56, 189, 248, 0.3)'
                       : 'none',
                   }}
                   title={
@@ -1376,10 +1505,10 @@ export function ClipodaVideoClipper({
             <div
               style={{
                 padding: '14px 18px',
-                background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.22), rgba(0, 229, 255, 0.22))',
-                border: '1px solid rgba(0, 229, 255, 0.45)',
+                background: 'rgba(15, 23, 42, 0.95)',
+                border: '1px solid rgba(56, 189, 248, 0.4)',
                 borderRadius: '12px',
-                boxShadow: '0 8px 30px rgba(0, 0, 0, 0.4)',
+                boxShadow: '0 8px 30px rgba(0, 0, 0, 0.5)',
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
@@ -1410,7 +1539,7 @@ export function ClipodaVideoClipper({
                   style={{
                     height: '100%',
                     width: `${exportProgress?.percent || 0}%`,
-                    background: 'linear-gradient(90deg, #a855f7, #00e5ff)',
+                    background: 'linear-gradient(90deg, #10b981, #00e5ff)',
                     borderRadius: '4px',
                     transition: 'width 0.2s ease-out',
                     boxShadow: '0 0 12px rgba(0, 229, 255, 0.8)',
@@ -1421,7 +1550,7 @@ export function ClipodaVideoClipper({
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '11px', color: '#94a3b8', fontWeight: '500' }}>
                 <span>{exportProgress?.status || 'Cutting video clips...'}</span>
                 {exportProgress?.fileName && (
-                  <span style={{ color: '#c084fc', fontFamily: 'monospace', fontWeight: '700' }}>
+                  <span style={{ color: '#38bdf8', fontFamily: 'monospace', fontWeight: '700' }}>
                     {exportProgress.fileName}
                   </span>
                 )}
@@ -1454,56 +1583,125 @@ export function ClipodaVideoClipper({
               transition: 'all 0.25s ease',
             }}
           >
+            {/* Dialogue Card Header with Previous & Next Line Navigation */}
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                marginBottom: '8px',
+                marginBottom: '12px',
+                flexWrap: 'wrap',
+                gap: '8px',
               }}
             >
-              <div
+              {/* Previous Line Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeLineIndex > 0) onSelectLine(activeLineIndex - 1);
+                }}
+                disabled={activeLineIndex === 0}
                 style={{
-                  fontSize: '14px',
-                  color: isCurrentLineLocked ? '#10b981' : '#38bdf8',
-                  letterSpacing: '0.5px',
-                  fontWeight: '800',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '6px',
+                  gap: '4px',
+                  padding: '5px 12px',
+                  background: activeLineIndex === 0 ? 'rgba(255, 255, 255, 0.03)' : '#161b22',
+                  color: activeLineIndex === 0 ? '#475569' : '#38bdf8',
+                  border: activeLineIndex === 0 ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid rgba(56, 189, 248, 0.4)',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  fontWeight: '700',
+                  cursor: activeLineIndex === 0 ? 'not-allowed' : 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+                title="Go to previous dialogue line (Shortcut: Space + ←)"
+              >
+                <ChevronLeft size={16} />
+                <span>Prev Line</span>
+              </button>
+
+              {/* Center Line Badge with Lock Status */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
                 }}
               >
-                {isCurrentLineLocked && <CheckCircle2 size={16} color="#10b981" />}
-                <span>Line {displayLineNum}</span>
-                {isCurrentLineLocked && (
+                <div
+                  style={{
+                    fontSize: '14px',
+                    color: isCurrentLineLocked ? '#10b981' : '#38bdf8',
+                    letterSpacing: '0.4px',
+                    fontWeight: '800',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  {isCurrentLineLocked && <CheckCircle2 size={16} color="#10b981" />}
+                  <span>Line {displayLineNum} of {lines.length}</span>
+                  {isCurrentLineLocked && (
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        background: '#10b981',
+                        color: '#ffffff',
+                        padding: '2px 8px',
+                        borderRadius: '6px',
+                        fontWeight: '700',
+                        letterSpacing: '0.2px',
+                      }}
+                    >
+                      Locked ✓
+                    </span>
+                  )}
+                </div>
+
+                {currentLine.endTimeMs != null && currentLine.startTimeMs != null && (
                   <span
                     style={{
-                      fontSize: '11px',
-                      background: '#10b981',
-                      color: '#ffffff',
-                      padding: '2px 8px',
-                      borderRadius: '6px',
-                      fontWeight: '700',
-                      letterSpacing: '0.2px',
+                      fontSize: '11.5px',
+                      color: isCurrentLineLocked ? '#a7f3d0' : '#94a3b8',
+                      fontFamily: 'monospace',
+                      fontWeight: '600',
+                      background: 'rgba(0, 0, 0, 0.3)',
+                      padding: '2px 7px',
+                      borderRadius: '4px',
                     }}
                   >
-                    Locked ✓
+                    {((currentLine.endTimeMs - currentLine.startTimeMs) / 1000).toFixed(1)}s
                   </span>
                 )}
               </div>
 
-              {currentLine.endTimeMs != null && currentLine.startTimeMs != null && (
-                <span
-                  style={{
-                    fontSize: '12px',
-                    color: isCurrentLineLocked ? '#a7f3d0' : '#94a3b8',
-                    fontFamily: 'monospace',
-                    fontWeight: '600',
-                  }}
-                >
-                  {((currentLine.endTimeMs - currentLine.startTimeMs) / 1000).toFixed(1)}s
-                </span>
-              )}
+              {/* Next Line Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeLineIndex < lines.length - 1) onSelectLine(activeLineIndex + 1);
+                }}
+                disabled={activeLineIndex >= lines.length - 1}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '5px 12px',
+                  background: activeLineIndex >= lines.length - 1 ? 'rgba(255, 255, 255, 0.03)' : '#161b22',
+                  color: activeLineIndex >= lines.length - 1 ? '#475569' : '#38bdf8',
+                  border: activeLineIndex >= lines.length - 1 ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid rgba(56, 189, 248, 0.4)',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  fontWeight: '700',
+                  cursor: activeLineIndex >= lines.length - 1 ? 'not-allowed' : 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+                title="Go to next dialogue line (Shortcut: Space + →)"
+              >
+                <span>Next Line</span>
+                <ChevronRight size={16} />
+              </button>
             </div>
 
             {/* Lines ka text bada lagna chahiye */}
@@ -1571,15 +1769,17 @@ export function ClipodaVideoClipper({
               type="button"
               className="action-pill-btn"
               style={{
-                color: '#c084fc',
-                borderColor: 'rgba(168, 85, 247, 0.5)',
-                background: 'rgba(168, 85, 247, 0.15)',
-                padding: '7px 20px',
+                color: '#38bdf8',
+                borderColor: 'rgba(56, 189, 248, 0.4)',
+                background: 'rgba(56, 189, 248, 0.08)',
+                padding: '8px 22px',
                 fontWeight: '700',
                 fontSize: '12.5px',
                 display: 'flex',
                 alignItems: 'center',
                 gap: '8px',
+                borderRadius: '10px',
+                transition: 'all 0.2s ease',
               }}
               onClick={() => setShowMergePickerModal(true)}
               title="Merge another clip into this line"
@@ -1600,9 +1800,12 @@ export function ClipodaVideoClipper({
                 onClick={handleToggleLockClip}
                 style={{
                   flex: 1,
-                  background: isCurrentLineLocked
-                    ? '#10B981'
-                    : 'linear-gradient(135deg, #a855f7, #6366f1)',
+                  background: isCurrentLineLocked ? '#10b981' : '#1e293b',
+                  border: isCurrentLineLocked ? '1.5px solid #059669' : '1.5px solid #38bdf8',
+                  color: isCurrentLineLocked ? '#ffffff' : '#38bdf8',
+                  boxShadow: isCurrentLineLocked
+                    ? '0 4px 20px rgba(16, 185, 129, 0.35)'
+                    : '0 4px 14px rgba(0, 0, 0, 0.35)',
                 }}
                 title={isCurrentLineLocked ? 'Click to unlock clip (Shortcut: U or L)' : 'Click to lock clip (Shortcut: L)'}
               >
@@ -1690,7 +1893,7 @@ export function ClipodaVideoClipper({
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Layers size={18} color="#c084fc" />
+                <Layers size={18} color="#38bdf8" />
                 <h3 style={{ margin: 0, fontSize: '16px', color: '#f0f6fc', fontWeight: '700' }}>
                   Choose Clip to Merge with Line {displayLineNum}
                 </h3>
@@ -1731,8 +1934,8 @@ export function ClipodaVideoClipper({
                       }
                     }}
                     style={{
-                      background: isCurrent ? 'rgba(56, 189, 248, 0.15)' : isAlreadyMerged ? 'rgba(168, 85, 247, 0.15)' : '#161b22',
-                      border: `1px solid ${isCurrent ? '#38bdf8' : isAlreadyMerged ? '#a855f7' : '#30363d'}`,
+                      background: isCurrent ? 'rgba(56, 189, 248, 0.15)' : isAlreadyMerged ? 'rgba(16, 185, 129, 0.15)' : '#161b22',
+                      border: `1px solid ${isCurrent ? '#38bdf8' : isAlreadyMerged ? '#10b981' : '#30363d'}`,
                       borderRadius: '8px',
                       padding: '8px',
                       cursor: isCurrent || isAlreadyMerged ? 'default' : 'pointer',
@@ -1741,9 +1944,9 @@ export function ClipodaVideoClipper({
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', fontWeight: '700', color: '#f0f6fc', marginBottom: '6px' }}>
                       <span>Clip #{slice.clipNumber}</span>
-                      <span style={{ color: '#c084fc' }}>{slice.durationSec}s</span>
+                      <span style={{ color: '#38bdf8' }}>{slice.durationSec}s</span>
                     </div>
-                    <div style={{ fontSize: '10.5px', fontWeight: '700', color: isCurrent ? '#38bdf8' : isAlreadyMerged ? '#a855f7' : '#10b981' }}>
+                    <div style={{ fontSize: '10.5px', fontWeight: '700', color: isCurrent ? '#38bdf8' : isAlreadyMerged ? '#10b981' : '#38bdf8' }}>
                       {isCurrent ? 'Primary Clip' : isAlreadyMerged ? 'Already Added' : '+ Add to Merge'}
                     </div>
                   </div>
@@ -1870,6 +2073,491 @@ export function ClipodaVideoClipper({
             >
               Close
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* 7. MODAL: SCRIPT LINES DIRECTORY GRID */}
+      {showLineGridModal && (
+        <div
+          className="fullscreen-modal-overlay"
+          style={{ zIndex: 2000 }}
+          onClick={() => setShowLineGridModal(false)}
+        >
+          <div
+            className="paste-modal-content"
+            style={{
+              maxWidth: '860px',
+              width: '92%',
+              maxHeight: '85vh',
+              padding: '24px',
+              background: '#0d1117',
+              border: '1px solid #30363d',
+              borderRadius: '16px',
+              textAlign: 'left',
+              boxShadow: '0 25px 60px rgba(0, 0, 0, 0.85)',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                borderBottom: '1px solid #21262d',
+                paddingBottom: '14px',
+                marginBottom: '14px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div
+                  style={{
+                    width: '38px',
+                    height: '38px',
+                    borderRadius: '10px',
+                    background: 'rgba(16, 185, 129, 0.15)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    border: '1px solid rgba(16, 185, 129, 0.35)',
+                  }}
+                >
+                  <Grid size={20} color="#10b981" />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '18px', color: '#f0f6fc', fontWeight: '800' }}>
+                    Script Lines Directory
+                  </h3>
+                  <span style={{ fontSize: '12px', color: '#94a3b8' }}>
+                    Click any line to jump, inspect, trim, or lock clips
+                  </span>
+                </div>
+              </div>
+
+              {/* Progress & Counter: e.g. "12/25 Lines Matched (48%)" */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                <div style={{ textAlign: 'right' }}>
+                  <div style={{ fontSize: '13px', fontWeight: '800', color: '#10b981' }}>
+                    {boundCount} / {lines.length} Lines Matched ({lines.length > 0 ? Math.round((boundCount / lines.length) * 100) : 0}%)
+                  </div>
+                  <div
+                    style={{
+                      width: '130px',
+                      height: '6px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      borderRadius: '3px',
+                      overflow: 'hidden',
+                      marginTop: '4px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        height: '100%',
+                        width: `${lines.length > 0 ? (boundCount / lines.length) * 100 : 0}%`,
+                        background: '#10b981',
+                        borderRadius: '3px',
+                        transition: 'width 0.3s ease',
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowLineGridModal(false)}
+                  style={{ background: 'none', border: 'none', color: '#8b949e', cursor: 'pointer', padding: '4px' }}
+                >
+                  <X size={20} />
+                </button>
+              </div>
+            </div>
+
+            {/* Filter Tabs & Search Bar */}
+            <div style={{ display: 'flex', gap: '12px', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap' }}>
+              {/* Search Input */}
+              <div style={{ position: 'relative', flex: 1, minWidth: '220px' }}>
+                <Search size={14} color="#8b949e" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
+                <input
+                  type="text"
+                  placeholder="Search line text or line # (e.g. 5 or hello)..."
+                  value={lineGridSearch}
+                  onChange={(e) => setLineGridSearch(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '7px 10px 7px 32px',
+                    background: '#161b22',
+                    border: '1px solid #30363d',
+                    borderRadius: '8px',
+                    color: '#f0f6fc',
+                    fontSize: '12.5px',
+                    outline: 'none',
+                  }}
+                />
+              </div>
+
+              {/* Filter buttons: All, Matched, Unmatched */}
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => setLineGridFilter('all')}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: '6px',
+                    fontSize: '11.5px',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    border: lineGridFilter === 'all' ? '1px solid #38bdf8' : '1px solid #30363d',
+                    background: lineGridFilter === 'all' ? 'rgba(56, 189, 248, 0.15)' : '#161b22',
+                    color: lineGridFilter === 'all' ? '#38bdf8' : '#8b949e',
+                  }}
+                >
+                  All ({lines.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLineGridFilter('locked')}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: '6px',
+                    fontSize: '11.5px',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    border: lineGridFilter === 'locked' ? '1px solid #10b981' : '1px solid #30363d',
+                    background: lineGridFilter === 'locked' ? 'rgba(16, 185, 129, 0.15)' : '#161b22',
+                    color: lineGridFilter === 'locked' ? '#10b981' : '#8b949e',
+                  }}
+                >
+                  ✓ Matched ({boundCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLineGridFilter('unbound')}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: '6px',
+                    fontSize: '11.5px',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    border: lineGridFilter === 'unbound' ? '1px solid #f59e0b' : '1px solid #30363d',
+                    background: lineGridFilter === 'unbound' ? 'rgba(245, 158, 11, 0.15)' : '#161b22',
+                    color: lineGridFilter === 'unbound' ? '#f59e0b' : '#8b949e',
+                  }}
+                >
+                  ○ Unmatched ({lines.length - boundCount})
+                </button>
+              </div>
+            </div>
+
+            {/* Grid of Lines */}
+            <div
+              style={{
+                flex: 1,
+                overflowY: 'auto',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))',
+                gap: '10px',
+                paddingRight: '6px',
+              }}
+            >
+              {filteredLines.length === 0 ? (
+                <div style={{ gridColumn: '1 / -1', padding: '30px', textAlign: 'center', color: '#8b949e', fontSize: '13px' }}>
+                  No lines found matching your search.
+                </div>
+              ) : (
+                filteredLines.map(({ line, origIdx }) => {
+                  const lNum = (typeof line.index === 'number' && !isNaN(line.index) ? line.index : origIdx) + 1;
+                  const isSelected = origIdx === activeLineIndex;
+                  const isLocked = !!line.boundClip;
+
+                  return (
+                    <div
+                      key={line.id || origIdx}
+                      onClick={() => {
+                        onSelectLine(origIdx);
+                        setShowLineGridModal(false);
+                      }}
+                      style={{
+                        background: isSelected
+                          ? 'rgba(56, 189, 248, 0.12)'
+                          : isLocked
+                          ? 'rgba(16, 185, 129, 0.1)'
+                          : '#161b22',
+                        border: isSelected
+                          ? '1.5px solid #38bdf8'
+                          : isLocked
+                          ? '1.5px solid #10b981'
+                          : '1px solid #272e38',
+                        borderRadius: '10px',
+                        padding: '12px 14px',
+                        cursor: 'pointer',
+                        transition: 'all 0.15s ease',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        boxShadow: isLocked ? '0 0 14px rgba(16, 185, 129, 0.12)' : 'none',
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                          <span
+                            style={{
+                              fontSize: '13px',
+                              fontWeight: '800',
+                              color: isLocked ? '#10b981' : isSelected ? '#38bdf8' : '#e2e8f0',
+                            }}
+                          >
+                            Line {lNum}
+                          </span>
+
+                          {/* Prominent Green Pick / Badge for Locked lines */}
+                          {isLocked ? (
+                            <span
+                              style={{
+                                fontSize: '11px',
+                                background: '#10b981',
+                                color: '#ffffff',
+                                padding: '2px 8px',
+                                borderRadius: '5px',
+                                fontWeight: '800',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                              }}
+                            >
+                              <Check size={12} strokeWidth={3} />
+                              Clip #{line.boundClip.clipNumber || '?'}
+                            </span>
+                          ) : (
+                            <span
+                              style={{
+                                fontSize: '10.5px',
+                                background: 'rgba(255, 255, 255, 0.05)',
+                                color: '#64748b',
+                                padding: '2px 6px',
+                                borderRadius: '5px',
+                                fontWeight: '600',
+                              }}
+                            >
+                              ○ Open
+                            </span>
+                          )}
+                        </div>
+
+                        <p
+                          style={{
+                            margin: 0,
+                            fontSize: '13px',
+                            color: isLocked ? '#d1fae5' : '#cbd5e1',
+                            lineHeight: '1.45',
+                            display: '-webkit-box',
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: 'vertical',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          "{line.text}"
+                        </p>
+                      </div>
+
+                      {isLocked && (
+                        <div
+                          style={{
+                            marginTop: '10px',
+                            fontSize: '11px',
+                            color: '#10b981',
+                            fontWeight: '700',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                          }}
+                        >
+                          <span>✓ {line.boundClip.durationSec}s attached</span>
+                          {line.boundClip.segments?.length > 1 && (
+                            <span style={{ color: '#38bdf8' }}>({line.boundClip.segments.length} merged)</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 8. MODAL: MOVIE CLIPS DIRECTORY GRID */}
+      {showClipGridModal && (
+        <div
+          className="fullscreen-modal-overlay"
+          style={{ zIndex: 2000 }}
+          onClick={() => setShowClipGridModal(false)}
+        >
+          <div
+            className="paste-modal-content"
+            style={{
+              maxWidth: '860px',
+              width: '92%',
+              maxHeight: '85vh',
+              padding: '24px',
+              background: '#0d1117',
+              border: '1px solid #30363d',
+              borderRadius: '16px',
+              textAlign: 'left',
+              boxShadow: '0 25px 60px rgba(0, 0, 0, 0.85)',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                borderBottom: '1px solid #21262d',
+                paddingBottom: '14px',
+                marginBottom: '14px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div
+                  style={{
+                    width: '38px',
+                    height: '38px',
+                    borderRadius: '10px',
+                    background: 'rgba(56, 189, 248, 0.15)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    border: '1px solid rgba(56, 189, 248, 0.35)',
+                  }}
+                >
+                  <Film size={20} color="#38bdf8" />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '18px', color: '#f0f6fc', fontWeight: '800' }}>
+                    Movie Slices Grid ({movieSlices.length} Clips)
+                  </h3>
+                  <span style={{ fontSize: '12px', color: '#94a3b8' }}>
+                    Chopped into equal {segmentDuration}s segments. Select any clip to preview & trim
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowClipGridModal(false)}
+                style={{ background: 'none', border: 'none', color: '#8b949e', cursor: 'pointer', padding: '4px' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Search Input */}
+            <div style={{ position: 'relative', marginBottom: '14px' }}>
+              <Search size={14} color="#8b949e" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
+              <input
+                type="text"
+                placeholder="Search clip number (e.g. 15 or 85s)..."
+                value={clipGridSearch}
+                onChange={(e) => setClipGridSearch(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '7px 10px 7px 32px',
+                  background: '#161b22',
+                  border: '1px solid #30363d',
+                  borderRadius: '8px',
+                  color: '#f0f6fc',
+                  fontSize: '12.5px',
+                  outline: 'none',
+                }}
+              />
+            </div>
+
+            {/* Grid of Clips */}
+            <div
+              style={{
+                flex: 1,
+                overflowY: 'auto',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))',
+                gap: '10px',
+                paddingRight: '6px',
+              }}
+            >
+              {filteredMovieSlices.length === 0 ? (
+                <div style={{ gridColumn: '1 / -1', padding: '30px', textAlign: 'center', color: '#8b949e', fontSize: '13px' }}>
+                  No clips found matching your search.
+                </div>
+              ) : (
+                filteredMovieSlices.map((slice) => {
+                  const isSelected = slice.index === activeClipIndex;
+                  // Check if this clip is bound to any line
+                  const boundLine = lines.find(
+                    (l) => l.boundClip?.clipIndex === slice.index ||
+                           l.boundClip?.segments?.some((seg) => seg.clipIndex === slice.index)
+                  );
+
+                  return (
+                    <div
+                      key={slice.index}
+                      onClick={() => {
+                        handleSelectClipIndex(slice.index);
+                        setShowClipGridModal(false);
+                      }}
+                      style={{
+                        background: isSelected
+                          ? 'rgba(56, 189, 248, 0.15)'
+                          : boundLine
+                          ? 'rgba(16, 185, 129, 0.1)'
+                          : '#161b22',
+                        border: isSelected
+                          ? '1.5px solid #38bdf8'
+                          : boundLine
+                          ? '1.5px solid #10b981'
+                          : '1px solid #272e38',
+                        borderRadius: '10px',
+                        padding: '10px 12px',
+                        cursor: 'pointer',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                        <span style={{ fontSize: '13px', fontWeight: '800', color: isSelected ? '#38bdf8' : '#f0f6fc' }}>
+                          Clip #{slice.clipNumber}
+                        </span>
+                        <span style={{ fontSize: '11px', color: '#38bdf8', fontWeight: '700' }}>
+                          {slice.durationSec}s
+                        </span>
+                      </div>
+
+                      <div style={{ fontSize: '11px', color: '#8b949e', fontFamily: 'monospace', marginBottom: '6px' }}>
+                        {formatSec(slice.startSec)} - {formatSec(slice.endSec)}
+                      </div>
+
+                      {boundLine ? (
+                        <div style={{ fontSize: '10.5px', color: '#10b981', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '3px' }}>
+                          <Check size={11} strokeWidth={3} /> Line {boundLine.index != null ? boundLine.index + 1 : '?'}
+                        </div>
+                      ) : isSelected ? (
+                        <div style={{ fontSize: '10.5px', color: '#38bdf8', fontWeight: '700' }}>
+                          Active Clip
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: '10.5px', color: '#64748b' }}>
+                          Available
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
         </div>
       )}

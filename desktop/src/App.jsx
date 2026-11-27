@@ -734,40 +734,29 @@ export default function App() {
           </>
         )}
 
-        {/* Project Review Viewer & Subtitle Lines List (When project is loaded) */}
+        {/* Project Review Viewer (When project is loaded) */}
         {project && project.type === 'video_clips' ? (
-          <>
-            <ClipodaVideoClipper
-              project={project}
-              lines={project.lines}
-              activeLineIndex={activeLineIndex}
-              segmentDuration={project.segmentDuration || segmentDuration || 5}
-              onChangeSegmentDuration={(newDur) => {
-                const updated = { ...project, segmentDuration: newDur };
-                setProject(updated);
-                DesktopProjectStorageService.saveProject(updated).catch(() => {});
-              }}
-              onSelectLine={setActiveLineIndex}
-              onBindClipToLine={handleBindClipToLine}
-              onAutoTrimAll={handleAutoTrimAllLines}
-              onUndoAutoTrim={handleUndoAutoTrim}
-              canUndoAutoTrim={Boolean(previousLinesSnapshot)}
-              onResetProject={handleResetProject}
-              onSaveProject={handleSaveCurrentProject}
-              onExportVideoClips={handleExportVideoClips}
-              isExporting={isExportingClips}
-              exportProgress={exportClipsProgress}
-            />
-
-            <SubtitleLinesList
-              lines={project.lines}
-              activeLineIndex={activeLineIndex}
-              onSelectLine={setActiveLineIndex}
-              searchQuery={searchQuery}
-              onChangeSearch={setSearchQuery}
-              projectType="video_clips"
-            />
-          </>
+          <ClipodaVideoClipper
+            project={project}
+            lines={project.lines}
+            activeLineIndex={activeLineIndex}
+            segmentDuration={project.segmentDuration || segmentDuration || 5}
+            onChangeSegmentDuration={(newDur) => {
+              const updated = { ...project, segmentDuration: newDur };
+              setProject(updated);
+              DesktopProjectStorageService.saveProject(updated).catch(() => {});
+            }}
+            onSelectLine={setActiveLineIndex}
+            onBindClipToLine={handleBindClipToLine}
+            onAutoTrimAll={handleAutoTrimAllLines}
+            onUndoAutoTrim={handleUndoAutoTrim}
+            canUndoAutoTrim={Boolean(previousLinesSnapshot)}
+            onResetProject={handleResetProject}
+            onSaveProject={handleSaveCurrentProject}
+            onExportVideoClips={handleExportVideoClips}
+            isExporting={isExportingClips}
+            exportProgress={exportClipsProgress}
+          />
         ) : project ? (
           <>
             <ClipodaViewer

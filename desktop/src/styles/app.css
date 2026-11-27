@@ -167,9 +167,9 @@ body {
 }
 
 .app-content.app-content-wide {
-  max-width: 1780px;
-  width: 98%;
-  padding: 12px 18px 40px;
+  max-width: 100%;
+  width: 100%;
+  padding: 8px 18px 24px;
 }
 
 /* Input Card */
@@ -2343,9 +2343,9 @@ body {
   position: absolute;
   top: 0;
   bottom: 0;
-  background: linear-gradient(90deg, rgba(56, 189, 248, 0.25), rgba(168, 85, 247, 0.35));
-  border-top: 2px solid #a855f7;
-  border-bottom: 2px solid #a855f7;
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.2), rgba(16, 185, 129, 0.2));
+  border-top: 2px solid #38bdf8;
+  border-bottom: 2px solid #38bdf8;
   z-index: 2;
   pointer-events: none;
 }
@@ -2403,6 +2403,53 @@ body {
   box-shadow: 0 0 8px #ffffff;
   z-index: 5;
   pointer-events: none;
+}
+
+/* Studio Pro Grid & Navigation Buttons */
+.studio-grid-trigger-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #161b22;
+  border: 1px solid #30363d;
+  color: #f0f6fc;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.studio-grid-trigger-btn:hover {
+  background: #21262d;
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.studio-nav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  color: #94a3b8;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.studio-nav-btn:hover:not(:disabled) {
+  background: #21262d;
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.studio-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 

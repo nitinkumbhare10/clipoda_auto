@@ -4,6 +4,12 @@ const fs = require('fs');
 const { execFile } = require('child_process');
 
 
+// Enable GPU hardware video decoding and rasterization in Chromium
+app.commandLine.appendSwitch('enable-accelerated-video-decode');
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
+app.commandLine.appendSwitch('enable-zero-copy');
+
 let mainWindow = null;
 
 function createWindow() {
