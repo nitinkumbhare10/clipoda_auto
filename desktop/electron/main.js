@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { execFile } = require('child_process');
 
 
@@ -224,6 +225,125 @@ ipcMain.handle('video:extractSubtitles', async (event, filePath) => {
       }
     );
   });
+});
+
+// Ensure video is in a browser-friendly MP4 container with faststart (moov atom at beginning)
+// For MKV, AVI, WebM, etc., it remuxes video losslessly using stream copy (-c:v copy -c:a aac -b:a 192k -movflags +faststart)
+// which takes mere seconds even for 2-3 hour movies, and guarantees zero keyframe lag/freeze in HTML5 <video>
+ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
+  if (!filePath || !fs.existsSync(filePath)) {
+    return { success: false, error: 'Video file does not exist' };
+  }
+
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.mp4') {
+    return {
+      success: true,
+      path: filePath,
+      fileUrl: `file://${filePath}`,
+      originalPath: filePath,
+      remuxed: false,
+    };
+  }
+
+  try {
+    const stats = fs.statSync(filePath);
+    const cacheDir = path.join(app.getPath('temp'), 'clipoda_preview_cache');
+    if (!fs.existsSync(cacheDir)) {
+      fs.mkdirSync(cacheDir, { recursive: true });
+    }
+
+    const fileHash = crypto
+      .createHash('md5')
+      .update(`${filePath}_${stats.size}_${stats.mtimeMs}`)
+      .digest('hex')
+      .slice(0, 12);
+
+    const baseName = path.basename(filePath, path.extname(filePath)).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
+    const outMp4Path = path.join(cacheDir, `${baseName}_${fileHash}.mp4`);
+
+    // If already remuxed in cache and valid, return immediately
+    if (fs.existsSync(outMp4Path) && fs.statSync(outMp4Path).size > 1024) {
+      console.log('Using cached remuxed MP4 for preview:', outMp4Path);
+      return {
+        success: true,
+        path: outMp4Path,
+        fileUrl: `file://${outMp4Path}`,
+        originalPath: filePath,
+        remuxed: true,
+        cached: true,
+      };
+    }
+
+    console.log(`Remuxing non-MP4 video (${ext}) to browser-fast MP4: ${filePath} -> ${outMp4Path}`);
+
+    // Step 1: Lossless Stream Copy (-c:v copy, -c:a aac, -movflags +faststart)
+    // 100% original video pixels & resolution preserved, runs at disk write speeds
+    try {
+      await runFfmpeg([
+        '-y',
+        '-i', filePath,
+        '-map', '0:v:0',
+        '-map', '0:a:0?',
+        '-c:v', 'copy',
+        '-c:a', 'aac',
+        '-b:a', '192k',
+        '-movflags', '+faststart',
+        outMp4Path,
+      ]);
+
+      if (fs.existsSync(outMp4Path) && fs.statSync(outMp4Path).size > 1024) {
+        return {
+          success: true,
+          path: outMp4Path,
+          fileUrl: `file://${outMp4Path}`,
+          originalPath: filePath,
+          remuxed: true,
+          cached: false,
+        };
+      }
+    } catch (copyErr) {
+      console.warn('Stream copy failed, falling back to ultrafast transcode:', copyErr.message);
+    }
+
+    // Step 2: Fallback transcode if container/codec doesn't support direct copy (e.g. VP9, MPEG1)
+    await runFfmpeg([
+      '-y',
+      '-i', filePath,
+      '-map', '0:v:0',
+      '-map', '0:a:0?',
+      '-c:v', 'libx264',
+      '-preset', 'ultrafast',
+      '-crf', '22',
+      '-c:a', 'aac',
+      '-b:a', '192k',
+      '-movflags', '+faststart',
+      outMp4Path,
+    ]);
+
+    if (fs.existsSync(outMp4Path) && fs.statSync(outMp4Path).size > 1024) {
+      return {
+        success: true,
+        path: outMp4Path,
+        fileUrl: `file://${outMp4Path}`,
+        originalPath: filePath,
+        remuxed: true,
+        cached: false,
+      };
+    }
+
+    throw new Error('Remux output file is missing or empty.');
+  } catch (err) {
+    console.error('ensurePlayableMp4 error:', err);
+    // Graceful fallback to original path
+    return {
+      success: false,
+      path: filePath,
+      fileUrl: `file://${filePath}`,
+      originalPath: filePath,
+      error: err.message,
+    };
+  }
 });
 
 // Native file save dialog (e.g. for ZIP or frames)

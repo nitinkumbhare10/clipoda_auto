@@ -93,8 +93,27 @@ export default function App() {
     setVideoName(fileOrObj.name || 'video.mp4');
     setProject(null);
 
-    // If no subtitles were explicitly loaded yet, attempt auto-extracting embedded text subtitles
     const filePath = fileOrObj.path || fileOrObj.filePath;
+    if (filePath && window.electronAPI?.ensurePlayableMp4 && !filePath.toLowerCase().endsWith('.mp4')) {
+      // Background optimization so container is immediately ready
+      window.electronAPI.ensurePlayableMp4(filePath).then((res) => {
+        if (res && res.success && res.path) {
+          setVideoFile((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              path: res.path,
+              filePath: res.path,
+              fileUrl: res.fileUrl,
+              originalPath: res.originalPath || filePath,
+              isRemuxed: !!res.remuxed,
+            };
+          });
+        }
+      }).catch((e) => console.warn('Background remux error:', e));
+    }
+
+    // If no subtitles were explicitly loaded yet, attempt auto-extracting embedded text subtitles
     if (filePath && window.electronAPI?.extractSubtitles && !subtitleContent) {
       try {
         const subRes = await window.electronAPI.extractSubtitles(filePath);
@@ -132,8 +151,25 @@ export default function App() {
     setProcessProgress({ percent: 0, currentLine: 0, totalLines: 0 });
 
     try {
+      let activeVideoFile = videoFile;
+      const rawPath = videoFile.originalPath || videoFile.path || videoFile.filePath;
+      if (window.electronAPI?.ensurePlayableMp4 && rawPath && !rawPath.toLowerCase().endsWith('.mp4')) {
+        const res = await window.electronAPI.ensurePlayableMp4(rawPath);
+        if (res && res.success && res.path) {
+          activeVideoFile = {
+            ...videoFile,
+            path: res.path,
+            filePath: res.path,
+            fileUrl: res.fileUrl,
+            originalPath: res.originalPath || rawPath,
+            isRemuxed: !!res.remuxed,
+          };
+          setVideoFile(activeVideoFile);
+        }
+      }
+
       const newProj = await VideoFrameExtractor.processVideoWithSubtitles(
-        videoFile,
+        activeVideoFile,
         subtitleContent,
         fps,
         (progress) => {
@@ -166,11 +202,17 @@ export default function App() {
 
     const chosenDuration = customDuration || segmentDuration || 5;
     setIsPreparingClipper(true);
+
+    const rawPath = videoFile.originalPath || videoFile.path || videoFile.filePath;
+    const isNotMp4 = rawPath && !rawPath.toLowerCase().endsWith('.mp4');
+
     setClipperPrepProgress({
       percent: 15,
       step: 1,
       totalSteps: 4,
-      title: 'Probing movie duration & audio streams...',
+      title: isNotMp4
+        ? 'Optimizing video container for instant seeking & playback...'
+        : 'Probing movie duration & audio streams...',
       detail: videoName,
     });
 
@@ -178,7 +220,27 @@ export default function App() {
       // Small pause to allow React to paint the progress bar modal
       await new Promise((r) => setTimeout(r, 60));
 
-      const filePath = videoFile.path || videoFile.filePath;
+      let activeVideoFile = videoFile;
+      if (window.electronAPI?.ensurePlayableMp4 && rawPath && isNotMp4) {
+        try {
+          const playableRes = await window.electronAPI.ensurePlayableMp4(rawPath);
+          if (playableRes && playableRes.success && playableRes.path) {
+            activeVideoFile = {
+              ...videoFile,
+              path: playableRes.path,
+              filePath: playableRes.path,
+              fileUrl: playableRes.fileUrl,
+              originalPath: playableRes.originalPath || rawPath,
+              isRemuxed: !!playableRes.remuxed,
+            };
+            setVideoFile(activeVideoFile);
+          }
+        } catch (prepErr) {
+          console.warn('Playback container optimization note:', prepErr);
+        }
+      }
+
+      const filePath = activeVideoFile.path || activeVideoFile.filePath || rawPath;
       let probed = null;
       if (window.electronAPI?.probeVideo && filePath) {
         probed = await window.electronAPI.probeVideo(filePath);
@@ -269,7 +331,7 @@ export default function App() {
         id: `clipper_${Date.now()}`,
         type: 'video_clips',
         videoName,
-        videoFile,
+        videoFile: activeVideoFile,
         videoDuration: probed?.duration || 0,
         subtitleFileName: subtitleFileName || (subtitleContent ? 'Script' : 'Auto Generated Lines'),
         lines: parsedLines,
@@ -507,6 +569,30 @@ export default function App() {
             formattedEnd: l.formattedEnd || SubtitleParser.formatMs(l.endTimeMs || 0),
           }));
         }
+
+        // If project video is non-MP4 (e.g. MKV), ensure fast MP4 preview cache is used
+        const rawVideoPath = loaded.videoFile?.originalPath || loaded.videoFile?.filePath || loaded.videoFile?.path;
+        if (window.electronAPI?.ensurePlayableMp4 && rawVideoPath && !rawVideoPath.toLowerCase().endsWith('.mp4')) {
+          window.electronAPI.ensurePlayableMp4(rawVideoPath).then((playableRes) => {
+            if (playableRes?.success && playableRes.path) {
+              setProject((prev) => {
+                if (!prev || prev.id !== loaded.id) return prev;
+                return {
+                  ...prev,
+                  videoFile: {
+                    ...prev.videoFile,
+                    path: playableRes.path,
+                    filePath: playableRes.path,
+                    fileUrl: playableRes.fileUrl,
+                    originalPath: playableRes.originalPath || rawVideoPath,
+                    isRemuxed: !!playableRes.remuxed,
+                  },
+                };
+              });
+            }
+          }).catch((err) => console.warn('Open project ensurePlayableMp4:', err));
+        }
+
         setProject(loaded);
         setActiveLineIndex(0);
       } else {

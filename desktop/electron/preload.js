@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openFolder: (folderPath) => ipcRenderer.invoke('shell:openPath', folderPath),
   probeVideo: (filePath) => ipcRenderer.invoke('video:probe', filePath),
   extractSubtitles: (filePath) => ipcRenderer.invoke('video:extractSubtitles', filePath),
+  ensurePlayableMp4: (filePath) => ipcRenderer.invoke('video:ensurePlayableMp4', filePath),
   isDesktop: true,
 });
 
