@@ -21,6 +21,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Eye,
+  Volume2,
+  VolumeX,
+  FlipHorizontal,
 } from 'lucide-react';
 
 /**
@@ -253,6 +256,10 @@ export function ClipodaVideoClipper({
   // Additional merged clips for this line:
   // Array of { id, clipIndex, clipNumber, clipStart, clipEnd, trimStart, trimEnd }
   const [mergedClips, setMergedClips] = useState([]);
+
+  // Video Export Options (Mute audio, Horizontal Flip/Mirror)
+  const [exportMuteAudio, setExportMuteAudio] = useState(false);
+  const [exportFlipHorizontal, setExportFlipHorizontal] = useState(false);
 
   // Visual confirmation toast state
   const [toast, setToast] = useState(null);
@@ -995,6 +1002,7 @@ export function ClipodaVideoClipper({
                 ref={videoRef}
                 src={videoSourceUrl}
                 preload="auto"
+                muted={exportMuteAudio}
                 onTimeUpdate={handleTimeUpdate}
                 onLoadedMetadata={handleLoadedMetadata}
                 onPlay={() => setIsPlaying(true)}
@@ -1003,9 +1011,62 @@ export function ClipodaVideoClipper({
                   width: '100%',
                   height: '100%',
                   objectFit: 'contain',
+                  transform: exportFlipHorizontal ? 'scaleX(-1)' : 'none',
+                  transition: 'transform 0.25s ease',
                 }}
                 playsInline
               />
+
+              {/* Active Export Effect Indicators on Player */}
+              {(exportFlipHorizontal || exportMuteAudio) && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '12px',
+                    right: '12px',
+                    display: 'flex',
+                    gap: '6px',
+                    zIndex: 10,
+                  }}
+                >
+                  {exportFlipHorizontal && (
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: '700',
+                        color: '#c084fc',
+                        background: 'rgba(0, 0, 0, 0.75)',
+                        border: '1px solid rgba(168, 85, 247, 0.6)',
+                        padding: '3px 8px',
+                        borderRadius: '6px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                      }}
+                    >
+                      <FlipHorizontal size={12} /> Mirrored
+                    </span>
+                  )}
+                  {exportMuteAudio && (
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: '700',
+                        color: '#f87171',
+                        background: 'rgba(0, 0, 0, 0.75)',
+                        border: '1px solid rgba(239, 68, 68, 0.6)',
+                        padding: '3px 8px',
+                        borderRadius: '6px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                      }}
+                    >
+                      <VolumeX size={12} /> Muted
+                    </span>
+                  )}
+                </div>
+              )}
 
               {/* Big Play overlay icon on pause */}
               {!isPlaying && (
@@ -1122,30 +1183,143 @@ export function ClipodaVideoClipper({
               background: '#0d1117',
               border: '1px solid #21262d',
               borderRadius: '12px',
-              padding: '10px 14px',
+              padding: '12px 14px',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: '8px',
+              flexDirection: 'column',
+              gap: '10px',
             }}
           >
-            {/* Export Video Clips Button */}
-            <button
-              type="button"
-              className={`action-save-btn ${
-                boundCount === lines.length && boundCount > 0 ? 'btn-save-green' : 'btn-save-red'
-              }`}
-              disabled={isExporting || boundCount === 0}
-              onClick={onExportVideoClips}
-              title="Cut and export all locked clips as sequential MP4 files (1.mp4, 2.mp4...)"
+            {/* Top Row: Export Button & Options (Mute & Flip) */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '10px',
+              }}
             >
-              {isExporting ? <Loader2 size={14} className="spin" /> : <Scissors size={14} />}
-              <span>{isExporting ? `Exporting (${exportProgress?.percent || 0}%)...` : `Export Clips (${boundCount}/${lines.length})`}</span>
-            </button>
+              {/* Export Video Clips Button */}
+              <button
+                type="button"
+                className={`action-save-btn ${
+                  boundCount === lines.length && boundCount > 0 ? 'btn-save-green' : 'btn-save-red'
+                }`}
+                disabled={isExporting || boundCount === 0}
+                onClick={() =>
+                  onExportVideoClips &&
+                  onExportVideoClips({
+                    muteAudio: exportMuteAudio,
+                    flipHorizontal: exportFlipHorizontal,
+                  })
+                }
+                title="Cut and export all locked clips as sequential MP4 files (1.mp4, 2.mp4...)"
+              >
+                {isExporting ? <Loader2 size={14} className="spin" /> : <Scissors size={14} />}
+                <span>
+                  {isExporting
+                    ? `Exporting (${exportProgress?.percent || 0}%)...`
+                    : `Export Clips (${boundCount}/${lines.length})`}
+                </span>
+              </button>
 
-            {/* Right Group: Auto-Trim All, Shortcuts, New */}
-            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+              {/* Toggles: Mute Video & Flip Video Horizontally */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                {/* Mute Audio Toggle Button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextVal = !exportMuteAudio;
+                    setExportMuteAudio(nextVal);
+                    showConfirmationToast(
+                      nextVal ? 'Export Audio Muted (Silent)' : 'Export Audio Enabled',
+                      'info'
+                    );
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '6px 12px',
+                    borderRadius: '8px',
+                    fontSize: '12px',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    transition: 'all 0.2s ease',
+                    background: exportMuteAudio
+                      ? 'rgba(239, 68, 68, 0.2)'
+                      : 'rgba(255, 255, 255, 0.05)',
+                    color: exportMuteAudio ? '#f87171' : '#94a3b8',
+                    border: exportMuteAudio
+                      ? '1px solid #ef4444'
+                      : '1px solid rgba(255, 255, 255, 0.15)',
+                    boxShadow: exportMuteAudio ? '0 0 10px rgba(239, 68, 68, 0.3)' : 'none',
+                  }}
+                  title={
+                    exportMuteAudio
+                      ? 'Audio will be MUTED in exported clips (Click to keep audio)'
+                      : 'Audio will be kept in exported clips (Click to mute)'
+                  }
+                >
+                  {exportMuteAudio ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                  <span>Mute Audio: {exportMuteAudio ? 'ON' : 'OFF'}</span>
+                </button>
+
+                {/* Flip Horizontal Toggle Button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextVal = !exportFlipHorizontal;
+                    setExportFlipHorizontal(nextVal);
+                    showConfirmationToast(
+                      nextVal ? 'Export Video Flipped Horizontally (Mirrored)' : 'Export Video Normal',
+                      'info'
+                    );
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '6px 12px',
+                    borderRadius: '8px',
+                    fontSize: '12px',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    transition: 'all 0.2s ease',
+                    background: exportFlipHorizontal
+                      ? 'rgba(168, 85, 247, 0.25)'
+                      : 'rgba(255, 255, 255, 0.05)',
+                    color: exportFlipHorizontal ? '#c084fc' : '#94a3b8',
+                    border: exportFlipHorizontal
+                      ? '1px solid #a855f7'
+                      : '1px solid rgba(255, 255, 255, 0.15)',
+                    boxShadow: exportFlipHorizontal
+                      ? '0 0 10px rgba(168, 85, 247, 0.3)'
+                      : 'none',
+                  }}
+                  title={
+                    exportFlipHorizontal
+                      ? 'Videos will be FLIPPED HORIZONTALLY in export (Click to unflip)'
+                      : 'Click to flip/mirror exported videos horizontally'
+                  }
+                >
+                  <FlipHorizontal size={14} />
+                  <span>Flip Horizontal: {exportFlipHorizontal ? 'ON' : 'OFF'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Bottom Row: Auto-Trim All, Shortcuts, New */}
+            <div
+              style={{
+                display: 'flex',
+                gap: '6px',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+                paddingTop: '8px',
+              }}
+            >
               {onAutoTrimAll && (
                 <button
                   type="button"

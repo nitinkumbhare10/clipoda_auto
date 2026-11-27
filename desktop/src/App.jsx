@@ -343,7 +343,7 @@ export default function App() {
       .catch((err) => console.warn('Auto-save error:', err));
   };
 
-  const handleExportVideoClips = async () => {
+  const handleExportVideoClips = async (exportOptions = {}) => {
     if (!project) return;
     const lockedLines = project.lines.filter((l) => !!l.boundClip);
     if (lockedLines.length === 0) {
@@ -397,6 +397,8 @@ export default function App() {
         videoPath,
         outputDir,
         clips: clipsData,
+        muteAudio: Boolean(exportOptions?.muteAudio),
+        flipHorizontal: Boolean(exportOptions?.flipHorizontal),
       });
 
       if (res && res.success) {

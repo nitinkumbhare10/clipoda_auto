@@ -266,7 +266,7 @@ function runFfmpeg(args) {
 }
 
 // Trim a single video clip using FFmpeg (frame-accurate)
-ipcMain.handle('ffmpeg:trimClip', async (event, { videoPath, startSec, endSec, outputPath }) => {
+ipcMain.handle('ffmpeg:trimClip', async (event, { videoPath, startSec, endSec, outputPath, muteAudio = false, flipHorizontal = false }) => {
   try {
     if (!fs.existsSync(videoPath)) {
       return { success: false, error: 'Video file not found: ' + videoPath };
@@ -274,6 +274,7 @@ ipcMain.handle('ffmpeg:trimClip', async (event, { videoPath, startSec, endSec, o
 
     const duration = Math.max(0.1, endSec - startSec).toFixed(2);
     const hasAudio = await hasAudioStream(videoPath);
+    const willIncludeAudio = !muteAudio && hasAudio;
     const args = [
       '-y',
       '-ss',
@@ -297,7 +298,10 @@ ipcMain.handle('ffmpeg:trimClip', async (event, { videoPath, startSec, endSec, o
       '-keyint_min',
       '1',
     ];
-    if (hasAudio) {
+    if (flipHorizontal) {
+      args.push('-vf', 'hflip');
+    }
+    if (willIncludeAudio) {
       args.push('-c:a', 'aac', '-b:a', '192k');
     } else {
       args.push('-an');
@@ -311,7 +315,7 @@ ipcMain.handle('ffmpeg:trimClip', async (event, { videoPath, startSec, endSec, o
 });
 
 // Batch trim video clips
-ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }) => {
+ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips, muteAudio = false, flipHorizontal = false }) => {
   try {
     if (!fs.existsSync(videoPath)) {
       return { success: false, error: 'Source video not found: ' + videoPath };
@@ -321,7 +325,12 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
     }
 
     const hasAudio = await hasAudioStream(videoPath);
-    const manifestLines = ['# Clipoda Video Clips Manifest', ''];
+    const willIncludeAudio = !muteAudio && hasAudio;
+    const manifestLines = [
+      '# Clipoda Video Clips Manifest',
+      `# Options: Mute Audio: ${muteAudio ? 'YES' : 'NO'} | Horizontally Flipped: ${flipHorizontal ? 'YES' : 'NO'}`,
+      '',
+    ];
     let completed = 0;
     const totalClips = clips.length;
 
@@ -362,12 +371,16 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
         }
 
         const n = clip.segments.length;
-        if (hasAudio) {
+        if (willIncludeAudio) {
           let filterStr = '';
           for (let sIdx = 0; sIdx < n; sIdx++) {
             filterStr += `[${sIdx}:v][${sIdx}:a]`;
           }
-          filterStr += `concat=n=${n}:v=1:a=1[outv][outa]`;
+          if (flipHorizontal) {
+            filterStr += `concat=n=${n}:v=1:a=1[vconcat][outa];[vconcat]hflip[outv]`;
+          } else {
+            filterStr += `concat=n=${n}:v=1:a=1[outv][outa]`;
+          }
           args.push(
             '-filter_complex', filterStr,
             '-map', '[outv]',
@@ -388,7 +401,11 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
           for (let sIdx = 0; sIdx < n; sIdx++) {
             filterStr += `[${sIdx}:v]`;
           }
-          filterStr += `concat=n=${n}:v=1:a=0[outv]`;
+          if (flipHorizontal) {
+            filterStr += `concat=n=${n}:v=1:a=0[vconcat];[vconcat]hflip[outv]`;
+          } else {
+            filterStr += `concat=n=${n}:v=1:a=0[outv]`;
+          }
           args.push(
             '-filter_complex', filterStr,
             '-map', '[outv]',
@@ -441,7 +458,10 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips }
           '-keyint_min',
           '1',
         ];
-        if (hasAudio) {
+        if (flipHorizontal) {
+          args.push('-vf', 'hflip');
+        }
+        if (willIncludeAudio) {
           args.push('-c:a', 'aac', '-b:a', '192k');
         } else {
           args.push('-an');
