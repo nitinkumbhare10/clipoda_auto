@@ -611,7 +611,7 @@ export default function App() {
     <div className="app-container">
       {!project && <Header onOpenTwelveLabsSettings={() => setTwelveLabsModalOpen(true)} />}
 
-      <main className="app-content">
+      <main className={`app-content ${project ? 'app-content-wide' : ''}`}>
         {/* Setup & Configuration Card (When project is not loaded) */}
         {!project && (
           <>
