@@ -27,7 +27,10 @@ import {
   FlipHorizontal,
   Search,
   Grid,
+  FileText,
+  Upload,
 } from 'lucide-react';
+import { SubtitleParser } from '../services/subtitleParser';
 
 /**
  * Modern Video Editor Dual-Handle Trimmer Slider
@@ -215,6 +218,7 @@ export function ClipodaVideoClipper({
   segmentDuration = 5,
   onChangeSegmentDuration,
   onSelectLine,
+  onUpdateLines,
   onBindClipToLine,
   onAutoTrimAll,
   onUndoAutoTrim,
@@ -284,6 +288,12 @@ export function ClipodaVideoClipper({
   const [exportMuteAudio, setExportMuteAudio] = useState(false);
   const [exportFlipHorizontal, setExportFlipHorizontal] = useState(false);
 
+  // Script / Dialogue Import Modal State
+  const [showScriptModal, setShowScriptModal] = useState(false);
+  const [scriptInputText, setScriptInputText] = useState('');
+  const scriptFileInputRef = useRef(null);
+  const seekCancelRef = useRef(null);
+
   // Visual confirmation toast state
   const [toast, setToast] = useState(null);
 
@@ -306,11 +316,15 @@ export function ClipodaVideoClipper({
     return `${pad(m)}:${pad(s)}.${frac}`;
   };
 
-  // Video source URL
+  // Video source URL with clean URI encoding for spaces and special characters
   const videoSourceUrl = useMemo(() => {
     if (project?.videoFile?.fileUrl) return project.videoFile.fileUrl;
     const p = project?.videoFile?.path || project?.videoFile?.filePath;
-    if (p) return `file://${p}`;
+    if (p) {
+      const normalized = p.replace(/\\/g, '/');
+      const prefix = normalized.startsWith('/') ? 'file://' : 'file:///';
+      return encodeURI(`${prefix}${normalized}`);
+    }
     if (project?.videoFile && typeof project.videoFile.slice === 'function') {
       return URL.createObjectURL(project.videoFile);
     }
@@ -506,10 +520,16 @@ export function ClipodaVideoClipper({
     }
   }, [activeLineIndex, currentLine?.id, subStartSec, segmentDuration, lines, movieSlices.length]);
 
-  // Instant frame seek & play helper without artificial delays or hanging callbacks
+  // Reliable frame seek & play helper without premature timeouts or stutter
   const seekAndPlay = useCallback((targetTime, onPlaybackStarted) => {
     if (!videoRef.current) return;
     const vid = videoRef.current;
+
+    // Clean up any ongoing pending seek listeners
+    if (seekCancelRef.current) {
+      seekCancelRef.current();
+      seekCancelRef.current = null;
+    }
 
     const doPlay = () => {
       vid.muted = exportMuteAudio;
@@ -527,7 +547,7 @@ export function ClipodaVideoClipper({
     };
 
     // If playhead is already at target time and not seeking, play immediately!
-    if (Math.abs(vid.currentTime - targetTime) < 0.05 && !vid.seeking) {
+    if (Math.abs(vid.currentTime - targetTime) < 0.04 && !vid.seeking) {
       doPlay();
       return;
     }
@@ -535,24 +555,31 @@ export function ClipodaVideoClipper({
     let finished = false;
     let fallbackTimer = null;
 
-    const onSeeked = () => {
-      if (finished) return;
+    const cleanup = () => {
       finished = true;
       vid.removeEventListener('seeked', onSeeked);
       if (fallbackTimer) clearTimeout(fallbackTimer);
+      if (seekCancelRef.current === cleanup) {
+        seekCancelRef.current = null;
+      }
+    };
+
+    const onSeeked = () => {
+      if (finished) return;
+      cleanup();
       setCurrentTime(vid.currentTime);
       doPlay();
     };
 
+    seekCancelRef.current = cleanup;
     vid.addEventListener('seeked', onSeeked, { once: true });
 
-    // Fast 150ms fallback to ensure video never hangs
+    // Safe 3500ms safety timeout only if browser drops seeked event
     fallbackTimer = setTimeout(() => {
       if (finished) return;
-      finished = true;
-      vid.removeEventListener('seeked', onSeeked);
+      cleanup();
       doPlay();
-    }, 150);
+    }, 3500);
 
     vid.currentTime = targetTime;
     setCurrentTime(targetTime);
@@ -587,7 +614,7 @@ export function ClipodaVideoClipper({
   // Track playback time and enforce strict clip boundaries
   const handleTimeUpdate = () => {
     if (!videoRef.current) return;
-    // CRITICAL: Ignore intermediate timeupdates while decoder is seeking!
+    // Ignore intermediate timeupdates while decoder is seeking
     if (videoRef.current.seeking) return;
 
     const t = videoRef.current.currentTime;
@@ -607,8 +634,6 @@ export function ClipodaVideoClipper({
         seekAndPlay(primaryTrimStart);
       } else {
         videoRef.current.pause();
-        videoRef.current.currentTime = primaryTrimStart;
-        setCurrentTime(primaryTrimStart);
         setIsPlaying(false);
       }
     }
@@ -636,7 +661,7 @@ export function ClipodaVideoClipper({
       const vid = videoRef.current;
       // If currentTime is at or beyond the trim end, or before trim start, restart from start of clip
       if (
-        vid.currentTime >= primaryTrimEnd - 0.08 ||
+        vid.currentTime >= primaryTrimEnd - 0.05 ||
         vid.currentTime < primaryTrimStart - 0.05
       ) {
         seekAndPlay(primaryTrimStart);
@@ -747,6 +772,79 @@ export function ClipodaVideoClipper({
         c.id === id ? { ...c, trimStart: newTrim.trimStart, trimEnd: newTrim.trimEnd } : c
       )
     );
+  };
+
+  // Apply imported or pasted script text
+  const handleApplyScript = (textToApply) => {
+    const raw = (textToApply || scriptInputText || '').trim();
+    if (!raw) {
+      alert('Please enter or select a script first.');
+      return;
+    }
+
+    let parsed = [];
+    // Check if format is SRT or WebVTT (has timestamps like 00:00:01,000 --> 00:00:04,000)
+    if (raw.includes('-->')) {
+      const srtList = SubtitleParser.parse(raw);
+      if (srtList && srtList.length > 0) {
+        parsed = srtList.map((item, idx) => ({
+          id: `line_${idx}`,
+          index: idx,
+          startTimeMs: item.startMs ?? (item.startTimeMs || 0),
+          endTimeMs: item.endMs ?? (item.endTimeMs || (item.startMs || 0) + 2500),
+          formattedStart: SubtitleParser.formatMs(item.startMs ?? (item.startTimeMs || 0)),
+          formattedEnd: SubtitleParser.formatMs(item.endMs ?? (item.endTimeMs || (item.startMs || 0) + 2500)),
+          text: (item.text && item.text.trim()) ? item.text.trim() : `Line ${idx + 1} Dialogue`,
+          boundClip: null,
+        }));
+      }
+    }
+
+    // If plain text (not SRT, e.g. text script)
+    if (parsed.length === 0) {
+      const rawLines = raw.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
+      if (rawLines.length === 0) {
+        alert('No valid text lines found in input.');
+        return;
+      }
+      const segDur = segmentDuration || 5;
+      parsed = rawLines.map((txt, idx) => {
+        const sMs = idx * segDur * 1000;
+        const eMs = (idx + 1) * segDur * 1000;
+        return {
+          id: `line_${idx}`,
+          index: idx,
+          startTimeMs: sMs,
+          endTimeMs: eMs,
+          formattedStart: SubtitleParser.formatMs(sMs),
+          formattedEnd: SubtitleParser.formatMs(eMs),
+          text: txt,
+          boundClip: null,
+        };
+      });
+    }
+
+    if (onUpdateLines) {
+      onUpdateLines(parsed);
+      setShowScriptModal(false);
+      setScriptInputText('');
+      showConfirmationToast(`✓ Loaded ${parsed.length} script dialogue lines!`, 'lock');
+    }
+  };
+
+  const handleScriptFileUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const content = event.target?.result;
+      if (typeof content === 'string') {
+        setScriptInputText(content);
+        handleApplyScript(content);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
   };
 
   // Clear / remove all clips for active line (explicit user action)
@@ -1786,15 +1884,41 @@ export function ClipodaVideoClipper({
                   marginBottom: '6px',
                   display: 'flex',
                   alignItems: 'center',
+                  justifyContent: 'space-between',
                   gap: '6px',
                 }}
               >
-                <span>Dialogue Script / Subtitle:</span>
-                {safeLines.length > 0 && (
-                  <span style={{ color: '#64748b', fontWeight: '600' }}>
-                    ({displayLineNum} of {safeLines.length})
-                  </span>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span>Dialogue Script / Subtitle:</span>
+                  {safeLines.length > 0 && (
+                    <span style={{ color: '#64748b', fontWeight: '600' }}>
+                      ({displayLineNum} of {safeLines.length})
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowScriptModal(true)}
+                  style={{
+                    background: 'rgba(56, 189, 248, 0.12)',
+                    border: '1px solid rgba(56, 189, 248, 0.35)',
+                    borderRadius: '6px',
+                    padding: '3px 8px',
+                    color: '#38bdf8',
+                    fontSize: '11px',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    transition: 'all 0.15s ease',
+                    textTransform: 'none',
+                  }}
+                  title="Import or paste your movie script / subtitle lines"
+                >
+                  <FileText size={12} />
+                  <span>Import / Paste Script</span>
+                </button>
               </div>
 
               <div
@@ -2657,6 +2781,165 @@ export function ClipodaVideoClipper({
                   );
                 })
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SCRIPT / SUBTITLE IMPORT & PASTE MODAL */}
+      {showScriptModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0, 0, 0, 0.75)',
+            backdropFilter: 'blur(6px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            padding: '20px',
+          }}
+          onClick={() => setShowScriptModal(false)}
+        >
+          <div
+            style={{
+              background: '#0f172a',
+              border: '1px solid #1e293b',
+              borderRadius: '16px',
+              padding: '24px',
+              width: '100%',
+              maxWidth: '650px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '16px',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.7)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <FileText size={22} color="#38bdf8" />
+                <h3 style={{ margin: 0, fontSize: '18px', color: '#f0f6fc', fontWeight: '800' }}>
+                  Import or Paste Script
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowScriptModal(false)}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#94a3b8',
+                  cursor: 'pointer',
+                  padding: '4px',
+                }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <p style={{ margin: 0, fontSize: '13px', color: '#94a3b8', lineHeight: '1.5' }}>
+              Upload your movie script file (<code style={{ color: '#38bdf8' }}>.txt</code>, <code style={{ color: '#38bdf8' }}>.srt</code>, or <code style={{ color: '#38bdf8' }}>.vtt</code>) or paste dialogue lines directly below. Each line will become a dialogue step to match your movie clips with!
+            </p>
+
+            <div style={{ display: 'flex', gap: '10px' }}>
+              <input
+                ref={scriptFileInputRef}
+                type="file"
+                accept=".txt,.srt,.vtt"
+                style={{ display: 'none' }}
+                onChange={handleScriptFileUpload}
+              />
+              <button
+                type="button"
+                onClick={() => scriptFileInputRef.current?.click()}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  background: 'rgba(56, 189, 248, 0.12)',
+                  border: '1px solid rgba(56, 189, 248, 0.35)',
+                  color: '#38bdf8',
+                  padding: '8px 14px',
+                  borderRadius: '8px',
+                  fontSize: '13px',
+                  fontWeight: '700',
+                  cursor: 'pointer',
+                }}
+              >
+                <Upload size={16} />
+                <span>Upload File (.txt, .srt, .vtt)</span>
+              </button>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', color: '#cbd5e1', marginBottom: '6px' }}>
+                Or Paste Script / Dialogue Lines Here:
+              </label>
+              <textarea
+                value={scriptInputText}
+                onChange={(e) => setScriptInputText(e.target.value)}
+                placeholder="Paste your dialogue lines or movie narration script here...&#10;Line 1: Monk Tang arrives at the river...&#10;Line 2: Monkey King looks around carefully...&#10;Line 3: The battle begins..."
+                style={{
+                  width: '100%',
+                  height: '180px',
+                  background: '#090d16',
+                  border: '1px solid #334155',
+                  borderRadius: '8px',
+                  padding: '12px',
+                  color: '#f8fafc',
+                  fontSize: '14px',
+                  lineHeight: '1.6',
+                  fontFamily: 'inherit',
+                  resize: 'vertical',
+                  outline: 'none',
+                  boxSizing: 'border-box',
+                }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '4px' }}>
+              <button
+                type="button"
+                onClick={() => setShowScriptModal(false)}
+                style={{
+                  padding: '8px 16px',
+                  background: '#1e293b',
+                  border: '1px solid #334155',
+                  borderRadius: '8px',
+                  color: '#94a3b8',
+                  fontSize: '13px',
+                  fontWeight: '600',
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleApplyScript()}
+                disabled={!scriptInputText.trim()}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '8px 20px',
+                  background: scriptInputText.trim()
+                    ? 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)'
+                    : '#1e293b',
+                  border: 'none',
+                  borderRadius: '8px',
+                  color: scriptInputText.trim() ? '#ffffff' : '#64748b',
+                  fontSize: '13px',
+                  fontWeight: '700',
+                  cursor: scriptInputText.trim() ? 'pointer' : 'not-allowed',
+                  boxShadow: scriptInputText.trim() ? '0 4px 14px rgba(2, 132, 199, 0.4)' : 'none',
+                }}
+              >
+                <Check size={16} />
+                <span>Apply Script Lines</span>
+              </button>
             </div>
           </div>
         </div>

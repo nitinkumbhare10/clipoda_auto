@@ -88,10 +88,24 @@ export default function App() {
     }
   };
 
-  const handleSelectVideo = (fileOrObj) => {
+  const handleSelectVideo = async (fileOrObj) => {
     setVideoFile(fileOrObj);
     setVideoName(fileOrObj.name || 'video.mp4');
     setProject(null);
+
+    // If no subtitles were explicitly loaded yet, attempt auto-extracting embedded text subtitles
+    const filePath = fileOrObj.path || fileOrObj.filePath;
+    if (filePath && window.electronAPI?.extractSubtitles && !subtitleContent) {
+      try {
+        const subRes = await window.electronAPI.extractSubtitles(filePath);
+        if (subRes && subRes.success && subRes.content && subRes.content.trim()) {
+          setSubtitleContent(subRes.content);
+          setSubtitleFileName((fileOrObj.name || 'movie') + ' (Embedded Subtitles)');
+        }
+      } catch (subErr) {
+        console.warn('Auto subtitle probe note:', subErr);
+      }
+    }
   };
 
   const handleSelectSubtitleFile = (fileName, content) => {
@@ -174,8 +188,30 @@ export default function App() {
         ? `${Math.floor(probed.duration / 60)} min ${Math.floor(probed.duration % 60)}s`
         : 'Movie loaded';
 
+      let activeSubtitle = subtitleContent;
+      // Auto-extract embedded subtitles if not yet provided
+      if ((!activeSubtitle || !activeSubtitle.trim()) && window.electronAPI?.extractSubtitles && filePath) {
+        setClipperPrepProgress({
+          percent: 35,
+          step: 2,
+          totalSteps: 4,
+          title: 'Extracting movie subtitles & dialogues...',
+          detail: 'Scanning video streams for dialogue lines...',
+        });
+        try {
+          const subRes = await window.electronAPI.extractSubtitles(filePath);
+          if (subRes && subRes.success && subRes.content && subRes.content.trim()) {
+            activeSubtitle = subRes.content;
+            setSubtitleContent(subRes.content);
+            setSubtitleFileName((videoFile.name || 'movie') + ' (Embedded Subtitles)');
+          }
+        } catch (subErr) {
+          console.warn('Clipper subtitle extraction note:', subErr);
+        }
+      }
+
       setClipperPrepProgress({
-        percent: 45,
+        percent: 60,
         step: 2,
         totalSteps: 4,
         title: 'Parsing script & dialogue lines...',
@@ -184,8 +220,8 @@ export default function App() {
       await new Promise((r) => setTimeout(r, 60));
 
       let parsedLines = [];
-      if (subtitleContent && subtitleContent.trim()) {
-        const rawLines = SubtitleParser.parse(subtitleContent);
+      if (activeSubtitle && activeSubtitle.trim()) {
+        const rawLines = SubtitleParser.parse(activeSubtitle);
         if (rawLines && rawLines.length > 0) {
           parsedLines = rawLines.map((raw, idx) => ({
             id: `line_${idx}`,
@@ -747,6 +783,12 @@ export default function App() {
               DesktopProjectStorageService.saveProject(updated).catch(() => {});
             }}
             onSelectLine={setActiveLineIndex}
+            onUpdateLines={(newLines) => {
+              const updated = { ...project, lines: newLines };
+              setProject(updated);
+              setActiveLineIndex(0);
+              DesktopProjectStorageService.saveProject(updated).catch(() => {});
+            }}
             onBindClipToLine={handleBindClipToLine}
             onAutoTrimAll={handleAutoTrimAllLines}
             onUndoAutoTrim={handleUndoAutoTrim}

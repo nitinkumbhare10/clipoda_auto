@@ -168,16 +168,48 @@ ipcMain.handle('video:probe', async (event, filePath) => {
   });
 });
 
-// Extract embedded subtitles to temp SRT file
+// Extract embedded subtitles to temp SRT file with intelligent stream auto-detection
 ipcMain.handle('video:extractSubtitles', async (event, filePath) => {
   if (!filePath || !fs.existsSync(filePath)) return { success: false, error: 'File does not exist' };
   const ffmpegExe = getFfmpegPath();
+  const ffprobeExe = getFfprobePath();
   const outPath = path.join(app.getPath('temp'), `clipoda_extracted_subs_${Date.now()}.srt`);
+
+  // First probe subtitle streams to find text-compatible subtitle streams (ass, srt, subrip, mov_text, etc.)
+  // and skip bitmap subtitles (pgssub / hdmv_pgs_subtitle, dvdsub) that cannot be directly converted by ffmpeg
+  let targetMap = '0:s:0';
+  try {
+    const probeStreams = await new Promise((res) => {
+      execFile(
+        ffprobeExe,
+        ['-v', 'error', '-select_streams', 's', '-show_entries', 'stream=index,codec_name:stream_tags=language,title', '-of', 'json', filePath],
+        { maxBuffer: 5 * 1024 * 1024 },
+        (err, stdout) => {
+          if (err || !stdout) return res([]);
+          try {
+            const data = JSON.parse(stdout);
+            res(Array.isArray(data.streams) ? data.streams : []);
+          } catch {
+            res([]);
+          }
+        }
+      );
+    });
+
+    const bitmapCodecs = ['hdmv_pgs_subtitle', 'pgssub', 'dvd_subtitle', 'dvdsub', 'xsub', 'dvb_subtitle', 'dvbsub'];
+    const textStream = probeStreams.find((s) => !bitmapCodecs.includes(s.codec_name?.toLowerCase()));
+    if (textStream && typeof textStream.index === 'number') {
+      targetMap = `0:${textStream.index}`;
+    }
+  } catch (probeErr) {
+    console.warn('Subtitle stream probe warning:', probeErr);
+  }
+
   return new Promise((resolve) => {
     execFile(
       ffmpegExe,
-      ['-y', '-i', filePath, '-map', '0:s:0', '-c:s', 'srt', outPath],
-      { maxBuffer: 10 * 1024 * 1024 },
+      ['-y', '-i', filePath, '-map', targetMap, '-c:s', 'srt', outPath],
+      { maxBuffer: 20 * 1024 * 1024 },
       (err) => {
         if (err || !fs.existsSync(outPath)) {
           resolve({ success: false, error: 'Could not extract embedded subtitles from video.' });
