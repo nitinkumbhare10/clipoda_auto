@@ -13,7 +13,7 @@ import { TwelveLabsService } from './services/twelveLabsService';
 import { SemanticReviewModal } from './components/SemanticReviewModal';
 import { TwelveLabsSettingsModal } from './components/TwelveLabsSettingsModal';
 import { AutoMatchChoiceModal } from './components/AutoMatchChoiceModal';
-import { FolderOpen, Play, Trash2, CheckCircle2, Bookmark, Film, Sparkles, Scissors } from 'lucide-react';
+import { FolderOpen, Play, Trash2, CheckCircle2, Bookmark, Film, Sparkles, Scissors, Loader2 } from 'lucide-react';
 
 export default function App() {
   const theme = 'dark';

@@ -20,6 +20,7 @@ import {
   Layers,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Eye,
   Volume2,
   VolumeX,
