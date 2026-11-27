@@ -7,6 +7,7 @@ import {
   RotateCcw,
   CheckCircle2,
   Lock,
+  Unlock,
   Bookmark,
   RefreshCw,
   Zap,
@@ -1258,166 +1259,81 @@ export function ClipodaVideoClipper({
             </div>
           </div>
 
-          {/* 2. CLIP SWITCHER & JUMP TO LINE MENU (Under Canvas) - STUDIO GRID SELECTORS */}
+          {/* UNIFIED CONTROLS & EXPORT PANEL (Under Canvas) */}
           <div
             style={{
               background: '#0d1117',
               border: '1px solid #21262d',
               borderRadius: '12px',
-              padding: '10px 14px',
+              padding: '12px 16px',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: '10px',
+              flexDirection: 'column',
+              gap: '12px',
             }}
           >
-            {/* Left: Clip Navigator & Visual Grid Modal Trigger */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              {/* Prev Clip Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (activeClipIndex > 0) handleSelectClipIndex(activeClipIndex - 1);
-                }}
-                disabled={activeClipIndex === 0}
-                className="studio-nav-btn"
-                title="Previous Clip (Shortcut: ←)"
-              >
-                <ChevronLeft size={16} />
-              </button>
-
-              {/* Clip Grid Modal Trigger Button */}
-              <button
-                type="button"
-                onClick={() => setShowClipGridModal(true)}
-                className="studio-grid-trigger-btn"
-                title="Open visual Clip Grid (browse all chopped movie clips)"
-              >
-                <Film size={15} color="#38bdf8" />
-                <span style={{ fontWeight: '700', color: '#f0f6fc' }}>
-                  Clip #{activeClip.clipNumber}
-                </span>
-                <span style={{ fontSize: '11px', color: '#94a3b8' }}>
-                  ({activeClip.durationSec}s)
-                </span>
-                <span
-                  style={{
-                    fontSize: '10.5px',
-                    color: '#64748b',
-                    padding: '2px 6px',
-                    borderRadius: '4px',
-                    background: 'rgba(255, 255, 255, 0.05)',
+            {/* Row 1: Movie Clip Switcher & Matched Counter */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '10px',
+              }}
+            >
+              {/* Clip Navigator & Visual Grid Modal Trigger */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeClipIndex > 0) handleSelectClipIndex(activeClipIndex - 1);
                   }}
+                  disabled={activeClipIndex === 0}
+                  className="studio-nav-btn"
+                  title="Previous Clip (Shortcut: ←)"
                 >
-                  {movieSlices.length} total
-                </span>
-                <Grid size={13} color="#38bdf8" style={{ marginLeft: '2px' }} />
-              </button>
+                  <ChevronLeft size={16} />
+                </button>
 
-              {/* Next Clip Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (activeClipIndex < movieSlices.length - 1) handleSelectClipIndex(activeClipIndex + 1);
-                }}
-                disabled={activeClipIndex >= movieSlices.length - 1}
-                className="studio-nav-btn"
-                title="Next Clip (Shortcut: →)"
-              >
-                <ChevronRight size={16} />
-              </button>
-            </div>
-
-            {/* Right: Line Navigator & Fancy Grid Selector Trigger */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-              {/* Previous Line Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (activeLineIndex > 0) onSelectLine(activeLineIndex - 1);
-                }}
-                disabled={activeLineIndex === 0}
-                className="studio-nav-btn"
-                title="Previous Line (Shortcut: Space + ←)"
-              >
-                <ChevronLeft size={16} />
-              </button>
-
-              {/* Line Grid Modal Trigger Button */}
-              <button
-                type="button"
-                onClick={() => setShowLineGridModal(true)}
-                className="studio-grid-trigger-btn"
-                style={{
-                  borderColor: isCurrentLineLocked ? 'rgba(16, 185, 129, 0.7)' : 'rgba(56, 189, 248, 0.5)',
-                  background: isCurrentLineLocked ? 'rgba(16, 185, 129, 0.12)' : '#161b22',
-                  boxShadow: isCurrentLineLocked ? '0 0 14px rgba(16, 185, 129, 0.2)' : '0 2px 10px rgba(0,0,0,0.3)',
-                }}
-                title="Open visual Script Lines Grid (search & jump to any line)"
-              >
-                <Grid size={14} color={isCurrentLineLocked ? '#10b981' : '#38bdf8'} />
-                <span style={{ fontWeight: '800', color: isCurrentLineLocked ? '#10b981' : '#f0f6fc' }}>
-                  Line {displayLineNum}
-                </span>
-                {isCurrentLineLocked ? (
+                <button
+                  type="button"
+                  onClick={() => setShowClipGridModal(true)}
+                  className="studio-grid-trigger-btn"
+                  title="Open visual Clip Grid (browse all chopped movie clips)"
+                >
+                  <Film size={15} color="#38bdf8" />
+                  <span style={{ fontWeight: '700', color: '#f0f6fc' }}>
+                    Clip #{activeClip.clipNumber}
+                  </span>
+                  <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                    ({activeClip.durationSec}s)
+                  </span>
                   <span
                     style={{
-                      fontSize: '10px',
-                      background: '#10b981',
-                      color: '#ffffff',
+                      fontSize: '10.5px',
+                      color: '#64748b',
                       padding: '2px 6px',
                       borderRadius: '4px',
-                      fontWeight: '800',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '3px',
+                      background: 'rgba(255, 255, 255, 0.05)',
                     }}
                   >
-                    ✓ Locked
+                    {movieSlices.length} total
                   </span>
-                ) : (
-                  <span
-                    style={{
-                      fontSize: '10px',
-                      background: 'rgba(255, 255, 255, 0.08)',
-                      color: '#94a3b8',
-                      padding: '2px 5px',
-                      borderRadius: '4px',
-                      fontWeight: '600',
-                    }}
-                  >
-                    Open
-                  </span>
-                )}
-                <span
-                  style={{
-                    fontSize: '12px',
-                    color: isCurrentLineLocked ? '#d1fae5' : '#e2e8f0',
-                    maxWidth: '220px',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    fontWeight: '500',
-                  }}
-                >
-                  "{currentLineText}"
-                </span>
-                <ChevronDown size={14} color={isCurrentLineLocked ? '#10b981' : '#38bdf8'} style={{ marginLeft: '4px' }} />
-              </button>
+                  <Grid size={13} color="#38bdf8" style={{ marginLeft: '2px' }} />
+                </button>
 
-              {/* Next Line Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (activeLineIndex < safeLines.length - 1) onSelectLine(activeLineIndex + 1);
-                }}
-                disabled={activeLineIndex >= safeLines.length - 1}
-                className="studio-nav-btn"
-                title="Next Line (Shortcut: Space + →)"
-              >
-                <ChevronRight size={16} />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeClipIndex < movieSlices.length - 1) handleSelectClipIndex(activeClipIndex + 1);
+                  }}
+                  disabled={activeClipIndex >= movieSlices.length - 1}
+                  className="studio-nav-btn"
+                  title="Next Clip (Shortcut: →)"
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </div>
 
               {/* Matched Lines Counter Badge */}
               <div
@@ -1425,7 +1341,7 @@ export function ClipodaVideoClipper({
                   display: 'flex',
                   alignItems: 'center',
                   gap: '6px',
-                  padding: '5px 10px',
+                  padding: '5px 12px',
                   borderRadius: '8px',
                   background: boundCount === safeLines.length && boundCount > 0
                     ? 'rgba(16, 185, 129, 0.22)'
@@ -1435,30 +1351,15 @@ export function ClipodaVideoClipper({
                   fontSize: '12px',
                   fontWeight: '800',
                   letterSpacing: '0.2px',
-                  cursor: 'pointer',
                 }}
-                onClick={() => setShowLineGridModal(true)}
-                title={`${boundCount} out of ${safeLines.length} lines have video clips locked (Click to open lines grid)`}
+                title={`${boundCount} out of ${safeLines.length} lines have video clips locked`}
               >
                 <CheckCircle2 size={14} />
-                <span>{boundCount}/{safeLines.length} Matched</span>
+                <span>{boundCount}/{safeLines.length} Lines Matched</span>
               </div>
             </div>
-          </div>
 
-          {/* 3. EXPORT AND PROJECT ACTIONS (Under Canvas) */}
-          <div
-            style={{
-              background: '#0d1117',
-              border: '1px solid #21262d',
-              borderRadius: '12px',
-              padding: '12px 14px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '10px',
-            }}
-          >
-            {/* Top Row: Export Button & Options (Mute & Flip) */}
+            {/* Row 2: Export Button, Mute Audio & Flip Horizontal Toggles */}
             <div
               style={{
                 display: 'flex',
@@ -1466,6 +1367,8 @@ export function ClipodaVideoClipper({
                 justifyContent: 'space-between',
                 flexWrap: 'wrap',
                 gap: '10px',
+                borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+                paddingTop: '10px',
               }}
             >
               {/* Export Video Clips Button */}
@@ -1494,7 +1397,6 @@ export function ClipodaVideoClipper({
 
               {/* Toggles: Mute Video & Flip Video Horizontally */}
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                {/* Mute Audio Toggle Button */}
                 <button
                   type="button"
                   onClick={() => {
@@ -1534,7 +1436,6 @@ export function ClipodaVideoClipper({
                   <span>Mute Audio: {exportMuteAudio ? 'ON' : 'OFF'}</span>
                 </button>
 
-                {/* Flip Horizontal Toggle Button */}
                 <button
                   type="button"
                   onClick={() => {
@@ -1578,7 +1479,7 @@ export function ClipodaVideoClipper({
               </div>
             </div>
 
-            {/* Bottom Row: Auto-Trim All, Shortcuts, New */}
+            {/* Row 3: Action Buttons (Auto-Trim, Undo, Shortcuts, New) */}
             <div
               style={{
                 display: 'flex',
@@ -1638,65 +1539,65 @@ export function ClipodaVideoClipper({
                 </button>
               )}
             </div>
-          </div>
 
-          {/* 4. INLINE REAL-TIME EXPORT PROGRESS BANNER */}
-          {isExporting && (
-            <div
-              style={{
-                padding: '14px 18px',
-                background: 'rgba(15, 23, 42, 0.95)',
-                border: '1px solid rgba(56, 189, 248, 0.4)',
-                borderRadius: '12px',
-                boxShadow: '0 8px 30px rgba(0, 0, 0, 0.5)',
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Loader2 size={16} color="#00e5ff" className="spin" />
-                  <span style={{ fontSize: '13px', fontWeight: '700', color: '#f0f6fc' }}>
-                    Exporting Video Clips ({exportProgress?.percent != null ? `${exportProgress.percent}%` : '0%'})
-                  </span>
-                </div>
-                <span style={{ fontSize: '12px', fontWeight: '700', color: '#00e5ff' }}>
-                  {exportProgress?.current != null && exportProgress?.total != null
-                    ? `Clip ${exportProgress.current}/${exportProgress.total}`
-                    : 'Processing...'}
-                </span>
-              </div>
-
+            {/* Inline Real-time Export Progress */}
+            {isExporting && (
               <div
                 style={{
-                  width: '100%',
-                  height: '8px',
-                  background: 'rgba(0, 0, 0, 0.5)',
-                  borderRadius: '4px',
-                  overflow: 'hidden',
-                  border: '1px solid rgba(255, 255, 255, 0.15)',
+                  padding: '12px 14px',
+                  background: 'rgba(15, 23, 42, 0.95)',
+                  border: '1px solid rgba(56, 189, 248, 0.4)',
+                  borderRadius: '10px',
+                  marginTop: '4px',
                 }}
               >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <Loader2 size={16} color="#00e5ff" className="spin" />
+                    <span style={{ fontSize: '13px', fontWeight: '700', color: '#f0f6fc' }}>
+                      Exporting Video Clips ({exportProgress?.percent != null ? `${exportProgress.percent}%` : '0%'})
+                    </span>
+                  </div>
+                  <span style={{ fontSize: '12px', fontWeight: '700', color: '#00e5ff' }}>
+                    {exportProgress?.current != null && exportProgress?.total != null
+                      ? `Clip ${exportProgress.current}/${exportProgress.total}`
+                      : 'Processing...'}
+                  </span>
+                </div>
+
                 <div
                   style={{
-                    height: '100%',
-                    width: `${exportProgress?.percent || 0}%`,
-                    background: 'linear-gradient(90deg, #10b981, #00e5ff)',
+                    width: '100%',
+                    height: '8px',
+                    background: 'rgba(0, 0, 0, 0.5)',
                     borderRadius: '4px',
-                    transition: 'width 0.2s ease-out',
-                    boxShadow: '0 0 12px rgba(0, 229, 255, 0.8)',
+                    overflow: 'hidden',
+                    border: '1px solid rgba(255, 255, 255, 0.15)',
                   }}
-                />
-              </div>
+                >
+                  <div
+                    style={{
+                      height: '100%',
+                      width: `${exportProgress?.percent || 0}%`,
+                      background: 'linear-gradient(90deg, #10b981, #00e5ff)',
+                      borderRadius: '4px',
+                      transition: 'width 0.2s ease-out',
+                      boxShadow: '0 0 12px rgba(0, 229, 255, 0.8)',
+                    }}
+                  />
+                </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '11px', color: '#94a3b8', fontWeight: '500' }}>
-                <span>{exportProgress?.status || 'Cutting video clips...'}</span>
-                {exportProgress?.fileName && (
-                  <span style={{ color: '#38bdf8', fontFamily: 'monospace', fontWeight: '700' }}>
-                    {exportProgress.fileName}
-                  </span>
-                )}
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '11px', color: '#94a3b8', fontWeight: '500' }}>
+                  <span>{exportProgress?.status || 'Cutting video clips...'}</span>
+                  {exportProgress?.fileName && (
+                    <span style={{ color: '#38bdf8', fontFamily: 'monospace', fontWeight: '700' }}>
+                      {exportProgress.fileName}
+                    </span>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         {/* RIGHT COLUMN: Script Line + Trimmers + Merge Button + Lock Button */}
@@ -1708,60 +1609,35 @@ export function ClipodaVideoClipper({
             gap: '12px',
           }}
         >
-          {/* 1. SCRIPT LINE (Line X Title + Large Dialogue Text, Green if locked) */}
+          {/* 1. SCRIPT LINE (Container turns vibrant green when locked, with interactive Lock button) */}
           <div
             style={{
               padding: '16px 20px',
               background: isCurrentLineLocked
-                ? 'rgba(16, 185, 129, 0.14)'
+                ? 'rgba(16, 185, 129, 0.20)'
                 : 'rgba(255, 255, 255, 0.04)',
-              borderRadius: '12px',
+              borderRadius: '14px',
               border: isCurrentLineLocked
-                ? '1.5px solid #10b981'
+                ? '2px solid #10b981'
                 : '1px solid rgba(255, 255, 255, 0.12)',
-              boxShadow: isCurrentLineLocked ? '0 0 24px rgba(16, 185, 129, 0.18)' : 'none',
+              boxShadow: isCurrentLineLocked
+                ? '0 0 28px rgba(16, 185, 129, 0.35)'
+                : 'none',
               transition: 'all 0.25s ease',
             }}
           >
-            {/* Dialogue Card Header with Previous, Dropdown Selector, & Next Navigation */}
+            {/* Dialogue Card Header: Line Switcher on Left, Dynamic Lock Button on Right */}
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                marginBottom: '12px',
+                marginBottom: '14px',
                 flexWrap: 'wrap',
                 gap: '8px',
               }}
             >
-              {/* Previous Line Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (activeLineIndex > 0) onSelectLine(activeLineIndex - 1);
-                }}
-                disabled={activeLineIndex === 0}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  padding: '6px 12px',
-                  background: activeLineIndex === 0 ? 'rgba(255, 255, 255, 0.03)' : '#161b22',
-                  color: activeLineIndex === 0 ? '#475569' : '#38bdf8',
-                  border: activeLineIndex === 0 ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid rgba(56, 189, 248, 0.4)',
-                  borderRadius: '8px',
-                  fontSize: '12px',
-                  fontWeight: '700',
-                  cursor: activeLineIndex === 0 ? 'not-allowed' : 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
-                title="Go to previous dialogue line (Shortcut: Space + ←)"
-              >
-                <ChevronLeft size={16} />
-                <span>Prev Line</span>
-              </button>
-
-              {/* Center Line Selector: Direct Dropdown Switcher + Status Badges */}
+              {/* Left: Line Dropdown & Duration */}
               <div
                 style={{
                   display: 'flex',
@@ -1770,24 +1646,23 @@ export function ClipodaVideoClipper({
                   flexWrap: 'wrap',
                 }}
               >
-                {/* Direct Line Switcher Dropdown */}
                 <div style={{ position: 'relative' }}>
                   <select
                     value={activeLineIndex}
                     onChange={(e) => onSelectLine(Number(e.target.value))}
                     style={{
-                      background: '#161b22',
-                      color: isCurrentLineLocked ? '#10b981' : '#38bdf8',
+                      background: isCurrentLineLocked ? 'rgba(16, 185, 129, 0.25)' : '#161b22',
+                      color: isCurrentLineLocked ? '#a7f3d0' : '#38bdf8',
                       border: isCurrentLineLocked ? '1.5px solid #10b981' : '1.5px solid rgba(56, 189, 248, 0.5)',
                       borderRadius: '8px',
-                      padding: '5px 28px 5px 10px',
+                      padding: '6px 28px 6px 12px',
                       fontSize: '13px',
                       fontWeight: '800',
                       cursor: 'pointer',
                       appearance: 'none',
                       outline: 'none',
                     }}
-                    title="Quickly switch to any line"
+                    title="Switch to any dialogue line"
                   >
                     {safeLines.map((l, idx) => {
                       const num = (typeof l.index === 'number' && !isNaN(l.index) ? l.index : idx) + 1;
@@ -1807,26 +1682,6 @@ export function ClipodaVideoClipper({
                   />
                 </div>
 
-                {isCurrentLineLocked && (
-                  <span
-                    style={{
-                      fontSize: '11px',
-                      background: '#10b981',
-                      color: '#ffffff',
-                      padding: '3px 8px',
-                      borderRadius: '6px',
-                      fontWeight: '800',
-                      letterSpacing: '0.2px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                    }}
-                  >
-                    <CheckCircle2 size={13} />
-                    Locked ✓
-                  </span>
-                )}
-
                 {currentLine.endTimeMs != null && currentLine.startTimeMs != null && (
                   <span
                     style={{
@@ -1834,7 +1689,7 @@ export function ClipodaVideoClipper({
                       color: isCurrentLineLocked ? '#a7f3d0' : '#94a3b8',
                       fontFamily: 'monospace',
                       fontWeight: '600',
-                      background: 'rgba(0, 0, 0, 0.3)',
+                      background: isCurrentLineLocked ? 'rgba(16, 185, 129, 0.25)' : 'rgba(0, 0, 0, 0.3)',
                       padding: '3px 8px',
                       borderRadius: '4px',
                     }}
@@ -1844,35 +1699,52 @@ export function ClipodaVideoClipper({
                 )}
               </div>
 
-              {/* Next Line Button */}
+              {/* Right: Dynamic Lock Button (Unlocked initially, solid Green when locked) */}
               <button
                 type="button"
-                onClick={() => {
-                  if (activeLineIndex < safeLines.length - 1) onSelectLine(activeLineIndex + 1);
-                }}
-                disabled={activeLineIndex >= safeLines.length - 1}
+                onClick={handleToggleLockClip}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '4px',
-                  padding: '6px 12px',
-                  background: activeLineIndex >= safeLines.length - 1 ? 'rgba(255, 255, 255, 0.03)' : '#161b22',
-                  color: activeLineIndex >= safeLines.length - 1 ? '#475569' : '#38bdf8',
-                  border: activeLineIndex >= safeLines.length - 1 ? '1px solid rgba(255, 255, 255, 0.06)' : '1px solid rgba(56, 189, 248, 0.4)',
+                  gap: '6px',
+                  padding: '6px 16px',
                   borderRadius: '8px',
-                  fontSize: '12px',
-                  fontWeight: '700',
-                  cursor: activeLineIndex >= safeLines.length - 1 ? 'not-allowed' : 'pointer',
-                  transition: 'all 0.15s ease',
+                  fontSize: '12.5px',
+                  fontWeight: '800',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s ease',
+                  background: isCurrentLineLocked
+                    ? '#10b981'
+                    : 'rgba(255, 255, 255, 0.08)',
+                  color: isCurrentLineLocked ? '#ffffff' : '#cbd5e1',
+                  border: isCurrentLineLocked
+                    ? '1.5px solid #059669'
+                    : '1px solid rgba(255, 255, 255, 0.2)',
+                  boxShadow: isCurrentLineLocked
+                    ? '0 0 16px rgba(16, 185, 129, 0.6)'
+                    : 'none',
                 }}
-                title="Go to next dialogue line (Shortcut: Space + →)"
+                title={
+                  isCurrentLineLocked
+                    ? 'Click to unlock clip (Shortcut: U or L)'
+                    : 'Click to lock clip to this line (Shortcut: L)'
+                }
               >
-                <span>Next Line</span>
-                <ChevronRight size={16} />
+                {isCurrentLineLocked ? (
+                  <>
+                    <Lock size={15} strokeWidth={2.5} />
+                    <span>Locked ✓</span>
+                  </>
+                ) : (
+                  <>
+                    <Unlock size={15} strokeWidth={2.2} />
+                    <span>Unlocked</span>
+                  </>
+                )}
               </button>
             </div>
 
-            {/* Label & Dialogue Text (Big, bold, high contrast) */}
+            {/* Label & Dialogue Text (Big, bold, high contrast, green when locked) */}
             <div style={{ marginTop: '8px' }}>
               <div
                 style={{
@@ -1884,52 +1756,26 @@ export function ClipodaVideoClipper({
                   marginBottom: '6px',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
                   gap: '6px',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span>Dialogue Script / Subtitle:</span>
-                  {safeLines.length > 0 && (
-                    <span style={{ color: '#64748b', fontWeight: '600' }}>
-                      ({displayLineNum} of {safeLines.length})
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowScriptModal(true)}
-                  style={{
-                    background: 'rgba(56, 189, 248, 0.12)',
-                    border: '1px solid rgba(56, 189, 248, 0.35)',
-                    borderRadius: '6px',
-                    padding: '3px 8px',
-                    color: '#38bdf8',
-                    fontSize: '11px',
-                    fontWeight: '700',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                    transition: 'all 0.15s ease',
-                    textTransform: 'none',
-                  }}
-                  title="Import or paste your movie script / subtitle lines"
-                >
-                  <FileText size={12} />
-                  <span>Import / Paste Script</span>
-                </button>
+                <span>Dialogue Script / Subtitle:</span>
+                {safeLines.length > 0 && (
+                  <span style={{ color: isCurrentLineLocked ? '#a7f3d0' : '#64748b', fontWeight: '600' }}>
+                    ({displayLineNum} of {safeLines.length})
+                  </span>
+                )}
               </div>
 
               <div
                 style={{
                   padding: '14px 18px',
-                  background: isCurrentLineLocked ? 'rgba(16, 185, 129, 0.08)' : 'rgba(0, 0, 0, 0.35)',
-                  border: isCurrentLineLocked ? '1.5px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(255, 255, 255, 0.1)',
+                  background: isCurrentLineLocked ? 'rgba(16, 185, 129, 0.16)' : 'rgba(0, 0, 0, 0.35)',
+                  border: isCurrentLineLocked ? '1.5px solid rgba(16, 185, 129, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
                   borderRadius: '10px',
                   fontSize: '22px',
                   fontWeight: '700',
-                  color: isCurrentLineLocked ? '#4ade80' : '#ffffff',
+                  color: isCurrentLineLocked ? '#ecfdf5' : '#ffffff',
                   lineHeight: '1.5',
                   letterSpacing: '0.2px',
                   wordBreak: 'break-word',
@@ -2008,77 +1854,6 @@ export function ClipodaVideoClipper({
               <Plus size={15} />
               <span>+ Merge Another Clip</span>
             </button>
-          </div>
-
-          {/* 4. LOCK / UNLOCK BUTTON */}
-          <div>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <button
-                type="button"
-                className={`bind-main-btn ${
-                  isCurrentLineLocked ? 'bind-btn-locked' : 'bind-btn-primary'
-                }`}
-                onClick={handleToggleLockClip}
-                style={{
-                  flex: 1,
-                  background: isCurrentLineLocked ? '#10b981' : '#1e293b',
-                  border: isCurrentLineLocked ? '1.5px solid #059669' : '1.5px solid #38bdf8',
-                  color: isCurrentLineLocked ? '#ffffff' : '#38bdf8',
-                  boxShadow: isCurrentLineLocked
-                    ? '0 4px 20px rgba(16, 185, 129, 0.35)'
-                    : '0 4px 14px rgba(0, 0, 0, 0.35)',
-                }}
-                title={isCurrentLineLocked ? 'Click to unlock clip (Shortcut: U or L)' : 'Click to lock clip (Shortcut: L)'}
-              >
-                {isCurrentLineLocked ? (
-                  <>
-                    <CheckCircle2 size={18} />
-                    <span>
-                      ✓ Video Clip Locked ({currentLine.boundClip?.durationSec || totalMergedDuration}s
-                      {currentLine.boundClip?.segments?.length > 1
-                        ? ` - ${currentLine.boundClip.segments.length} clips merged`
-                        : ''}
-                      ) — Unlock (U)
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <Lock size={18} />
-                    <span>
-                      Lock {mergedClips.length > 0 ? `Merged (${totalMergedDuration}s, ${mergedClips.length + 1} clips)` : `Video Clip (${primaryDuration}s)`} to Line {displayLineNum} (L)
-                    </span>
-                  </>
-                )}
-              </button>
-
-              {(isCurrentLineLocked || mergedClips.length > 0) && (
-                <button
-                  type="button"
-                  className="step-btn"
-                  onClick={handleClearCurrentLineClips}
-                  style={{
-                    width: 'auto',
-                    height: '46px',
-                    padding: '0 16px',
-                    background: 'rgba(239, 68, 68, 0.12)',
-                    color: '#f87171',
-                    border: '1px solid rgba(239, 68, 68, 0.35)',
-                    borderRadius: '10px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '13px',
-                    fontWeight: '700',
-                    cursor: 'pointer',
-                    flexShrink: 0,
-                  }}
-                  title="Remove clips from this line (Shortcut: U)"
-                >
-                  <Trash2 size={16} />
-                  <span>Remove</span>
-                </button>
-              )}
-            </div>
           </div>
         </div>
       </div>
