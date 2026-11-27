@@ -248,6 +248,10 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
 
   try {
     const stats = fs.statSync(filePath);
+    if (stats.size < 10240) {
+      return { success: false, error: 'Video file is too small or empty (< 10KB)' };
+    }
+
     const cacheDir = path.join(app.getPath('temp'), 'clipoda_preview_cache');
     if (!fs.existsSync(cacheDir)) {
       fs.mkdirSync(cacheDir, { recursive: true });

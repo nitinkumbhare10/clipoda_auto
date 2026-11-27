@@ -261,8 +261,15 @@ export function ClipodaVideoClipper({
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(project?.videoDuration || 0);
+
+  // Keep duration synchronized if project duration updates or loads
+  useEffect(() => {
+    if (project?.videoDuration && project.videoDuration > 0) {
+      setDuration((prev) => (prev > 0 ? prev : project.videoDuration));
+    }
+  }, [project?.videoDuration]);
+
   const [isLoopingClip, setIsLoopingClip] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [showMergePickerModal, setShowMergePickerModal] = useState(false);
@@ -642,8 +649,10 @@ export function ClipodaVideoClipper({
 
   const handleLoadedMetadata = () => {
     if (videoRef.current) {
-      const dur = videoRef.current.duration || 0;
-      setDuration(dur);
+      const dur = videoRef.current.duration;
+      if (typeof dur === 'number' && !isNaN(dur) && isFinite(dur) && dur > 0) {
+        setDuration(dur);
+      }
     }
   };
 

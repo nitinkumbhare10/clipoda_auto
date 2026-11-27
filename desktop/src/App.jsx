@@ -246,9 +246,24 @@ export default function App() {
         probed = await window.electronAPI.probeVideo(filePath);
       }
 
-      const durText = probed?.duration
-        ? `${Math.floor(probed.duration / 60)} min ${Math.floor(probed.duration % 60)}s`
-        : 'Movie loaded';
+      // If duration is missing from active file, fallback probe rawPath
+      if ((!probed || !probed.duration || probed.duration <= 0) && rawPath && rawPath !== filePath && window.electronAPI?.probeVideo) {
+        const rawProbed = await window.electronAPI.probeVideo(rawPath);
+        if (rawProbed && rawProbed.duration > 0) {
+          probed = rawProbed;
+        }
+      }
+
+      if (!probed || !probed.duration || probed.duration <= 0) {
+        alert(
+          `Cannot open video: The file "${videoName}" has an invalid duration (0s) or is incomplete/corrupted. Please choose a valid video file.`
+        );
+        setIsPreparingClipper(false);
+        setClipperPrepProgress(null);
+        return;
+      }
+
+      const durText = `${Math.floor(probed.duration / 60)} min ${Math.floor(probed.duration % 60)}s`;
 
       let activeSubtitle = subtitleContent;
       // Auto-extract embedded subtitles if not yet provided
