@@ -80,23 +80,9 @@ export default function App() {
     setProject(null);
 
     const filePath = fileOrObj.path || fileOrObj.filePath;
-    if (filePath && window.electronAPI?.probeVideo) {
-      window.electronAPI.probeVideo(filePath).then((probed) => {
-        if (probed?.isHevc) {
-          alert(
-            `⚠️ Unsupported Video Codec: HEVC (H.265 / x265)\n\n` +
-            `Yeh movie "${fileOrObj.name || 'video'}" HEVC (x265) format me encoded hai.\n\n` +
-            `Chromium engine is machine par HEVC video decode nahi kar sakta (video play nahi hogi aur screen black rahegi).\n\n` +
-            `👉 Solution: Kripya standard H.264 (x264) video (.mp4 ya x264 .mkv) use karein jisse video preview aur sabhi clips bina kisi rukawat ke 100% smoothly play honge!`
-          );
-        }
-      }).catch(() => {});
-    }
-
     if (filePath && window.electronAPI?.ensurePlayableMp4 && !filePath.toLowerCase().endsWith('.mp4')) {
       // Background optimization so container is immediately ready
       window.electronAPI.ensurePlayableMp4(filePath).then((res) => {
-        if (res?.isHevc) return;
         if (res && res.success && res.path) {
           setVideoFile((prev) => {
             if (!prev) return prev;
@@ -155,16 +141,6 @@ export default function App() {
       const rawPath = videoFile.originalPath || videoFile.path || videoFile.filePath;
       if (window.electronAPI?.ensurePlayableMp4 && rawPath && !rawPath.toLowerCase().endsWith('.mp4')) {
         const res = await window.electronAPI.ensurePlayableMp4(rawPath);
-        if (res?.isHevc) {
-          alert(
-            `⚠️ Unsupported Video Codec: HEVC (H.265 / x265)\n\n` +
-            `Yeh video file HEVC (x265) format me encoded hai.\n\n` +
-            `👉 Kripya standard H.264 (x264) video (.mp4 ya x264 .mkv) use karein.`
-          );
-          setIsProcessing(false);
-          setProcessProgress(null);
-          return;
-        }
         if (res && res.success && res.path) {
           activeVideoFile = {
             ...videoFile,
@@ -234,17 +210,6 @@ export default function App() {
       if (window.electronAPI?.ensurePlayableMp4 && rawPath && isNotMp4) {
         try {
           const playableRes = await window.electronAPI.ensurePlayableMp4(rawPath);
-          if (playableRes?.isHevc) {
-            alert(
-              `⚠️ Unsupported Video Codec: HEVC (H.265 / x265)\n\n` +
-              `Selected movie "${videoName}" is encoded in HEVC (H.265 / x265).\n\n` +
-              `Chromium aur HTML5 player is system par HEVC video decode nahi kar paate (screen black rehti hai aur video play nahi hoti).\n\n` +
-              `👉 Kripya standard H.264 (x264) video (.mp4 ya x264 .mkv) use karein jisse video preview aur sabhi clips bina kisi rukawat ke instant play honge!`
-            );
-            setIsPreparingClipper(false);
-            setClipperPrepProgress(null);
-            return;
-          }
           if (playableRes && playableRes.success && playableRes.path) {
             activeVideoFile = {
               ...videoFile,
@@ -273,18 +238,6 @@ export default function App() {
         if (rawProbed && rawProbed.duration > 0) {
           probed = rawProbed;
         }
-      }
-
-      if (probed?.isHevc) {
-        alert(
-          `⚠️ Unsupported Video Codec: HEVC (H.265 / x265)\n\n` +
-          `Selected movie "${videoName}" is encoded in HEVC (H.265 / x265).\n\n` +
-          `Chromium aur HTML5 player is system par HEVC video decode nahi kar paate (screen black rehti hai aur video play nahi hoti).\n\n` +
-          `👉 Kripya standard H.264 (x264) video (.mp4 ya x264 .mkv) use karein jisse video preview aur sabhi clips bina kisi rukawat ke instant play honge!`
-        );
-        setIsPreparingClipper(false);
-        setClipperPrepProgress(null);
-        return;
       }
 
       if (!probed || !probed.duration || probed.duration <= 0) {

@@ -5,7 +5,8 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 
 
-// Enable GPU hardware video decoding and rasterization in Chromium
+// Enable GPU hardware video decoding and native HEVC platform decoding in Chromium
+app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport');
 app.commandLine.appendSwitch('enable-accelerated-video-decode');
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
@@ -275,18 +276,6 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
     const vCodec = (vStream?.codec_name || '').toLowerCase();
     const aCodec = (aStream?.codec_name || '').toLowerCase();
 
-    // If video is HEVC / H.265, browsers and Chromium cannot decode it directly
-    if (vCodec === 'hevc' || vCodec === 'h265') {
-      return {
-        success: false,
-        isHevc: true,
-        videoCodec: vCodec,
-        error: 'HEVC_CODEC',
-        message: 'This video uses HEVC (H.265 / x265) format. Web browsers and desktop video engines cannot decode HEVC directly. Please use standard H.264 (x264) video files (such as .mp4 or x264 .mkv) for playback.',
-        originalPath: filePath,
-      };
-    }
-
     const cacheDir = path.join(app.getPath('temp'), 'clipoda_preview_cache');
     if (!fs.existsSync(cacheDir)) {
       fs.mkdirSync(cacheDir, { recursive: true });
@@ -314,10 +303,12 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
       };
     }
 
-    console.log(`Remuxing non-MP4 video (${ext}, codec: ${vCodec}) to browser-fast MP4: ${filePath} -> ${outMp4Path}`);
+    console.log(`Optimizing video container (${ext}, codec: ${vCodec}) to browser-fast MP4: ${filePath} -> ${outMp4Path}`);
 
     // If audio is already AAC, copy audio stream directly (-c:a copy) for 10x faster remuxing!
     const audioArgs = aCodec === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k'];
+    const isHevc = vCodec === 'hevc' || vCodec === 'h265';
+    const tagArgs = isHevc ? ['-tag:v', 'hvc1'] : [];
 
     // Step 1: Lossless Stream Copy (-c:v copy, audioArgs, -movflags +faststart)
     // 100% original video pixels & resolution preserved, runs at disk write speeds
@@ -328,6 +319,7 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
         '-map', '0:v:0',
         '-map', '0:a:0?',
         '-c:v', 'copy',
+        ...tagArgs,
         ...audioArgs,
         '-movflags', '+faststart',
         outMp4Path,
@@ -354,6 +346,7 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
       '-map', '0:v:0',
       '-map', '0:a:0?',
       '-c:v', 'libx264',
+      '-pix_fmt', 'yuv420p',
       '-preset', 'ultrafast',
       '-crf', '22',
       '-c:a', 'aac',
@@ -484,6 +477,8 @@ ipcMain.handle('ffmpeg:trimClip', async (event, { videoPath, startSec, endSec, o
       duration.toString(),
       '-c:v',
       'libx264',
+      '-pix_fmt',
+      'yuv420p',
       '-preset',
       'ultrafast',
       '-crf',
@@ -585,6 +580,7 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips, 
             '-map', '[outv]',
             '-map', '[outa]',
             '-c:v', 'libx264',
+            '-pix_fmt', 'yuv420p',
             '-preset', 'ultrafast',
             '-crf', '18',
             '-avoid_negative_ts', 'make_zero',
@@ -609,6 +605,7 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips, 
             '-filter_complex', filterStr,
             '-map', '[outv]',
             '-c:v', 'libx264',
+            '-pix_fmt', 'yuv420p',
             '-preset', 'ultrafast',
             '-crf', '18',
             '-avoid_negative_ts', 'make_zero',
@@ -644,6 +641,8 @@ ipcMain.handle('ffmpeg:batchTrim', async (event, { videoPath, outputDir, clips, 
           durSec.toString(),
           '-c:v',
           'libx264',
+          '-pix_fmt',
+          'yuv420p',
           '-preset',
           'ultrafast',
           '-crf',
