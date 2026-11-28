@@ -272,6 +272,31 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // 0.5 Local File Stream Upload (For browser Drag & Drop / file inputs on localhost)
+  if (pathname === '/api/upload' && req.method === 'POST') {
+    const rawHeaderName = req.headers['x-file-name'] || '';
+    const safeName = decodeURIComponent(rawHeaderName).replace(/[^a-zA-Z0-9._-]/g, '_') || `file_${Date.now()}.mkv`;
+    const outPath = path.join(CACHE_DIR, `${Date.now()}_${safeName}`);
+    const writeStream = fs.createWriteStream(outPath);
+
+    req.pipe(writeStream);
+
+    writeStream.on('finish', () => {
+      const stats = fs.statSync(outPath);
+      sendJson(res, 200, {
+        success: true,
+        path: outPath,
+        name: safeName,
+        size: stats.size,
+      });
+    });
+
+    writeStream.on('error', (err) => {
+      sendJson(res, 500, { success: false, error: err.message });
+    });
+    return;
+  }
+
   // 1. Native Dialogs
   if (pathname === '/api/dialog/open-video' && req.method === 'POST') {
     const selected = await runNativeDialog('open-video');

@@ -281,5 +281,33 @@ export function initWebApiAdapter() {
         };
       }
     },
+
+    // Stream local browser File to local server cache so native FFmpeg can process and stream MKV
+    uploadFile: async (file) => {
+      if (!isLocalEngineAvailable || !file) return null;
+      try {
+        const res = await fetch(`${API_BASE}/api/upload`, {
+          method: 'POST',
+          headers: {
+            'x-file-name': encodeURIComponent(file.name),
+            'Content-Type': 'application/octet-stream',
+          },
+          body: file,
+        });
+        const data = await res.json();
+        if (data && data.path) {
+          return {
+            path: data.path,
+            name: file.name,
+            size: data.size || file.size,
+            fileUrl: `${API_BASE}/api/video/stream?path=${encodeURIComponent(data.path)}`,
+          };
+        }
+        return null;
+      } catch (err) {
+        console.warn('uploadFile to local engine failed:', err);
+        return null;
+      }
+    },
   };
 }

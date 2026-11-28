@@ -52,9 +52,21 @@ export function VideoPickerCard({
     onSelectSubtitleFile(name, text);
   };
 
-  const handleVideoFileChange = (e) => {
+  const handleVideoFileChange = async (e) => {
     if (e.target.files && e.target.files.length > 0) {
-      onSelectVideo(e.target.files[0]);
+      const file = e.target.files[0];
+      if (window.electronAPI?.uploadFile && window.electronAPI?.isEngineOnline && !file.path) {
+        try {
+          const uploaded = await window.electronAPI.uploadFile(file);
+          if (uploaded) {
+            onSelectVideo(uploaded);
+            return;
+          }
+        } catch (upErr) {
+          console.warn('Local engine upload notice:', upErr);
+        }
+      }
+      onSelectVideo(file);
     }
   };
 
@@ -136,14 +148,26 @@ export function VideoPickerCard({
     e.preventDefault();
   };
 
-  const handleDrop = (e) => {
+  const handleDrop = async (e) => {
     e.preventDefault();
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       for (const file of e.dataTransfer.files) {
         const ext = file.name.split('.').pop().toLowerCase();
-        if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'flv'].includes(ext)) {
+        if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', 'ts', 'wmv'].includes(ext)) {
+          if (window.electronAPI?.uploadFile && window.electronAPI?.isEngineOnline && !file.path) {
+            try {
+              const uploaded = await window.electronAPI.uploadFile(file);
+              if (uploaded) {
+                onSelectVideo(uploaded);
+                return;
+              }
+            } catch (err) {
+              console.warn('Drop upload notice:', err);
+            }
+          }
           onSelectVideo(file);
-        } else if (['srt', 'vtt', 'txt'].includes(ext)) {
+          return;
+        } else if (['srt', 'vtt', 'txt', 'ass'].includes(ext)) {
           if (file.size > 200 * 1024 * 1024) {
             alert(`The dropped file "${file.name}" is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Subtitle/script files must be up to 200 MB.`);
             continue;
