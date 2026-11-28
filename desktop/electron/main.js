@@ -151,12 +151,16 @@ ipcMain.handle('video:probe', async (event, filePath) => {
             const videoStream = data.streams?.find((s) => s.codec_type === 'video');
             const audioStream = data.streams?.find((s) => s.codec_type === 'audio');
             const subStreams = data.streams?.filter((s) => s.codec_type === 'subtitle') || [];
+            const vCodec = (videoStream?.codec_name || '').toLowerCase();
+            const aCodec = (audioStream?.codec_name || '').toLowerCase();
+            const isHevc = vCodec === 'hevc' || vCodec === 'h265';
             resolve({
               duration,
               width: videoStream?.width || 0,
               height: videoStream?.height || 0,
-              videoCodec: videoStream?.codec_name || '',
-              audioCodec: audioStream?.codec_name || '',
+              videoCodec: vCodec,
+              audioCodec: aCodec,
+              isHevc,
               hasEmbeddedSubtitles: subStreams.length > 0,
               subtitleTracksCount: subStreams.length,
             });
@@ -252,6 +256,37 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
       return { success: false, error: 'Video file is too small or empty (< 10KB)' };
     }
 
+    // Probe file streams to check for HEVC and audio codec
+    const ffprobeExe = getFfprobePath();
+    const probeInfo = await new Promise((res) => {
+      execFile(
+        ffprobeExe,
+        ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type', '-of', 'json', filePath],
+        { maxBuffer: 5 * 1024 * 1024 },
+        (err, stdout) => {
+          if (err || !stdout) return res(null);
+          try { res(JSON.parse(stdout)); } catch { res(null); }
+        }
+      );
+    });
+
+    const vStream = probeInfo?.streams?.find((s) => s.codec_type === 'video');
+    const aStream = probeInfo?.streams?.find((s) => s.codec_type === 'audio');
+    const vCodec = (vStream?.codec_name || '').toLowerCase();
+    const aCodec = (aStream?.codec_name || '').toLowerCase();
+
+    // If video is HEVC / H.265, browsers and Chromium cannot decode it directly
+    if (vCodec === 'hevc' || vCodec === 'h265') {
+      return {
+        success: false,
+        isHevc: true,
+        videoCodec: vCodec,
+        error: 'HEVC_CODEC',
+        message: 'This video uses HEVC (H.265 / x265) format. Web browsers and desktop video engines cannot decode HEVC directly. Please use standard H.264 (x264) video files (such as .mp4 or x264 .mkv) for playback.',
+        originalPath: filePath,
+      };
+    }
+
     const cacheDir = path.join(app.getPath('temp'), 'clipoda_preview_cache');
     if (!fs.existsSync(cacheDir)) {
       fs.mkdirSync(cacheDir, { recursive: true });
@@ -279,9 +314,12 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
       };
     }
 
-    console.log(`Remuxing non-MP4 video (${ext}) to browser-fast MP4: ${filePath} -> ${outMp4Path}`);
+    console.log(`Remuxing non-MP4 video (${ext}, codec: ${vCodec}) to browser-fast MP4: ${filePath} -> ${outMp4Path}`);
 
-    // Step 1: Lossless Stream Copy (-c:v copy, -c:a aac, -movflags +faststart)
+    // If audio is already AAC, copy audio stream directly (-c:a copy) for 10x faster remuxing!
+    const audioArgs = aCodec === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k'];
+
+    // Step 1: Lossless Stream Copy (-c:v copy, audioArgs, -movflags +faststart)
     // 100% original video pixels & resolution preserved, runs at disk write speeds
     try {
       await runFfmpeg([
@@ -290,8 +328,7 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
         '-map', '0:v:0',
         '-map', '0:a:0?',
         '-c:v', 'copy',
-        '-c:a', 'aac',
-        '-b:a', '192k',
+        ...audioArgs,
         '-movflags', '+faststart',
         outMp4Path,
       ]);

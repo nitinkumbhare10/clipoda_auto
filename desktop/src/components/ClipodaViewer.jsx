@@ -27,10 +27,6 @@ export function ClipodaViewer({
   videoName,
   onResetProject,
   onSaveProject,
-  onStartAutoMatch,
-  isMatching,
-  matchProgress,
-  onOpenTwelveLabsSettings,
   aspectRatio = 16 / 9,
 }) {
   const currentLine = lines[activeLineIndex] || lines[0];
@@ -181,32 +177,7 @@ export function ClipodaViewer({
               <span>Save Locked Screenshots ({boundCount}/{lines.length})</span>
             </button>
 
-            {onStartAutoMatch && (
-              <button
-                type="button"
-                className="action-pill-btn"
-                style={{ color: '#00e5ff', borderColor: 'rgba(0, 229, 255, 0.4)' }}
-                onClick={onStartAutoMatch}
-                disabled={isMatching}
-                title="Automatically match screenshots to lines using AI semantic analysis"
-              >
-                <Sparkles size={13} />
-                <span>{isMatching ? 'Matching...' : 'Auto-Match'}</span>
-              </button>
-            )}
 
-            {onOpenTwelveLabsSettings && (
-              <button
-                type="button"
-                className="action-pill-btn"
-                style={{ color: '#c084fc', borderColor: 'rgba(192, 132, 252, 0.4)' }}
-                onClick={onOpenTwelveLabsSettings}
-                title="Twelve Labs AI API Key & Model Settings"
-              >
-                <Key size={13} />
-                <span>Twelve Labs</span>
-              </button>
-            )}
 
             {onSaveProject && (
               <button

@@ -30,6 +30,7 @@ import {
   Grid,
   FileText,
   Upload,
+  ArrowLeft,
 } from 'lucide-react';
 import { SubtitleParser } from '../services/subtitleParser';
 
@@ -221,9 +222,6 @@ export function ClipodaVideoClipper({
   onSelectLine,
   onUpdateLines,
   onBindClipToLine,
-  onAutoTrimAll,
-  onUndoAutoTrim,
-  canUndoAutoTrim = false,
   onResetProject,
   onSaveProject,
   onExportVideoClips,
@@ -327,10 +325,16 @@ export function ClipodaVideoClipper({
 
   // Video source URL with clean URI encoding for spaces and special characters
   const videoSourceUrl = useMemo(() => {
-    if (project?.videoFile?.fileUrl) return project.videoFile.fileUrl;
-    const p = project?.videoFile?.path || project?.videoFile?.filePath;
-    if (p) {
-      const normalized = p.replace(/\\/g, '/');
+    const raw = project?.videoFile?.fileUrl || project?.videoFile?.path || project?.videoFile?.filePath;
+    if (raw && typeof raw === 'string') {
+      if (raw.startsWith('file://')) {
+        try {
+          return encodeURI(decodeURI(raw));
+        } catch {
+          return raw;
+        }
+      }
+      const normalized = raw.replace(/\\/g, '/');
       const prefix = normalized.startsWith('/') ? 'file://' : 'file:///';
       return encodeURI(`${prefix}${normalized}`);
     }
@@ -1107,6 +1111,66 @@ export function ClipodaVideoClipper({
         </div>
       )}
 
+      {/* TOP BAR: Left Upper Corner Back Button + Project Info */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          marginBottom: '16px',
+          padding: '2px 0',
+        }}
+      >
+        <button
+          type="button"
+          onClick={onResetProject}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '8px 16px',
+            borderRadius: '9px',
+            background: 'linear-gradient(135deg, rgba(30, 41, 59, 0.95), rgba(15, 23, 42, 0.95))',
+            border: '1px solid rgba(56, 189, 248, 0.35)',
+            color: '#f8fafc',
+            fontSize: '13.5px',
+            fontWeight: '600',
+            cursor: 'pointer',
+            transition: 'all 0.15s ease',
+            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.3)',
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.borderColor = 'rgba(56, 189, 248, 0.8)';
+            e.currentTarget.style.background = 'rgba(30, 41, 59, 1)';
+            e.currentTarget.style.transform = 'translateX(-2px)';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.borderColor = 'rgba(56, 189, 248, 0.35)';
+            e.currentTarget.style.background = 'linear-gradient(135deg, rgba(30, 41, 59, 0.95), rgba(15, 23, 42, 0.95))';
+            e.currentTarget.style.transform = 'none';
+          }}
+          title="Back to Home / Select another video"
+        >
+          <ArrowLeft size={16} color="#38bdf8" />
+          <span>Back to Home</span>
+        </button>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <span
+            style={{
+              fontSize: '12px',
+              color: 'rgba(255, 255, 255, 0.6)',
+              background: 'rgba(15, 23, 42, 0.7)',
+              padding: '6px 14px',
+              borderRadius: '7px',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+            }}
+          >
+            🎬 {project?.videoName || 'Movie Project'}
+          </span>
+        </div>
+      </div>
+
       {/* 2-COLUMN SPLIT LAYOUT (Left: Large Video Canvas + Menus, Right: Script Line + Trimmer + Merge + Lock) */}
       <div
         className="clipper-main-split"
@@ -1500,31 +1564,7 @@ export function ClipodaVideoClipper({
                 paddingTop: '8px',
               }}
             >
-              {onAutoTrimAll && (
-                <button
-                  type="button"
-                  className="action-pill-btn"
-                  style={{ color: '#00e5ff', borderColor: 'rgba(0, 229, 255, 0.4)' }}
-                  onClick={onAutoTrimAll}
-                  title="Automatically set & lock all lines to their dialogue subtitle window"
-                >
-                  <Zap size={13} />
-                  <span>Auto</span>
-                </button>
-              )}
 
-              {canUndoAutoTrim && onUndoAutoTrim && (
-                <button
-                  type="button"
-                  className="action-pill-btn"
-                  style={{ color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.4)' }}
-                  onClick={onUndoAutoTrim}
-                  title="Revert the last auto-trim and restore previous clips"
-                >
-                  <RotateCcw size={13} />
-                  <span>Undo</span>
-                </button>
-              )}
 
               <button
                 type="button"

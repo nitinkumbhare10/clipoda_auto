@@ -8,18 +8,13 @@ import { SubtitleLinesList } from './components/SubtitleLinesList';
 import { VideoFrameExtractor } from './services/frameExtractor';
 import { SubtitleParser } from './services/subtitleParser';
 import { DesktopProjectStorageService } from './services/projectStorage';
-import { SemanticFrameMatcher } from './services/semanticMatcher';
-import { TwelveLabsService } from './services/twelveLabsService';
-import { SemanticReviewModal } from './components/SemanticReviewModal';
-import { TwelveLabsSettingsModal } from './components/TwelveLabsSettingsModal';
-import { AutoMatchChoiceModal } from './components/AutoMatchChoiceModal';
 import { FolderOpen, Play, Trash2, CheckCircle2, Bookmark, Film, Sparkles, Scissors, Loader2 } from 'lucide-react';
 
 export default function App() {
   const theme = 'dark';
 
-  // App mode: 'screenshots' | 'video_clips'
-  const [appMode, setAppMode] = useState('screenshots');
+  // App mode: 'screenshots' | 'video_clips' (Default: video_clips)
+  const [appMode, setAppMode] = useState('video_clips');
 
   // Video state
   const [videoFile, setVideoFile] = useState(null);
@@ -42,7 +37,6 @@ export default function App() {
   const [isExportingClips, setIsExportingClips] = useState(false);
   const [exportClipsProgress, setExportClipsProgress] = useState(null);
   const [exportSuccessData, setExportSuccessData] = useState(null);
-  const [previousLinesSnapshot, setPreviousLinesSnapshot] = useState(null);
 
   // Movie Video Clipper Preparation state
   const [isPreparingClipper, setIsPreparingClipper] = useState(false);
@@ -52,14 +46,6 @@ export default function App() {
   const [project, setProject] = useState(null);
   const [activeLineIndex, setActiveLineIndex] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
-
-  // Semantic Auto-Match state
-  const [isMatching, setIsMatching] = useState(false);
-  const [matchProgress, setMatchProgress] = useState(null);
-  const [semanticSuggestions, setSemanticSuggestions] = useState([]);
-  const [reviewModalOpen, setReviewModalOpen] = useState(false);
-  const [twelveLabsModalOpen, setTwelveLabsModalOpen] = useState(false);
-  const [choiceModalOpen, setChoiceModalOpen] = useState(false);
 
   // Saved projects list
   const [savedProjects, setSavedProjects] = useState([]);
@@ -94,9 +80,23 @@ export default function App() {
     setProject(null);
 
     const filePath = fileOrObj.path || fileOrObj.filePath;
+    if (filePath && window.electronAPI?.probeVideo) {
+      window.electronAPI.probeVideo(filePath).then((probed) => {
+        if (probed?.isHevc) {
+          alert(
+            `⚠️ Unsupported Video Codec: HEVC (H.265 / x265)\n\n` +
+            `Yeh movie "${fileOrObj.name || 'video'}" HEVC (x265) format me encoded hai.\n\n` +
+            `Chromium engine is machine par HEVC video decode nahi kar sakta (video play nahi hogi aur screen black rahegi).\n\n` +
+            `👉 Solution: Kripya standard H.264 (x264) video (.mp4 ya x264 .mkv) use karein jisse video preview aur sabhi clips bina kisi rukawat ke 100% smoothly play honge!`
+          );
+        }
+      }).catch(() => {});
+    }
+
     if (filePath && window.electronAPI?.ensurePlayableMp4 && !filePath.toLowerCase().endsWith('.mp4')) {
       // Background optimization so container is immediately ready
       window.electronAPI.ensurePlayableMp4(filePath).then((res) => {
+        if (res?.isHevc) return;
         if (res && res.success && res.path) {
           setVideoFile((prev) => {
             if (!prev) return prev;
@@ -155,6 +155,16 @@ export default function App() {
       const rawPath = videoFile.originalPath || videoFile.path || videoFile.filePath;
       if (window.electronAPI?.ensurePlayableMp4 && rawPath && !rawPath.toLowerCase().endsWith('.mp4')) {
         const res = await window.electronAPI.ensurePlayableMp4(rawPath);
+        if (res?.isHevc) {
+          alert(
+            `⚠️ Unsupported Video Codec: HEVC (H.265 / x265)\n\n` +
+            `Yeh video file HEVC (x265) format me encoded hai.\n\n` +
+            `👉 Kripya standard H.264 (x264) video (.mp4 ya x264 .mkv) use karein.`
+          );
+          setIsProcessing(false);
+          setProcessProgress(null);
+          return;
+        }
         if (res && res.success && res.path) {
           activeVideoFile = {
             ...videoFile,
@@ -224,6 +234,17 @@ export default function App() {
       if (window.electronAPI?.ensurePlayableMp4 && rawPath && isNotMp4) {
         try {
           const playableRes = await window.electronAPI.ensurePlayableMp4(rawPath);
+          if (playableRes?.isHevc) {
+            alert(
+              `⚠️ Unsupported Video Codec: HEVC (H.265 / x265)\n\n` +
+              `Selected movie "${videoName}" is encoded in HEVC (H.265 / x265).\n\n` +
+              `Chromium aur HTML5 player is system par HEVC video decode nahi kar paate (screen black rehti hai aur video play nahi hoti).\n\n` +
+              `👉 Kripya standard H.264 (x264) video (.mp4 ya x264 .mkv) use karein jisse video preview aur sabhi clips bina kisi rukawat ke instant play honge!`
+            );
+            setIsPreparingClipper(false);
+            setClipperPrepProgress(null);
+            return;
+          }
           if (playableRes && playableRes.success && playableRes.path) {
             activeVideoFile = {
               ...videoFile,
@@ -252,6 +273,18 @@ export default function App() {
         if (rawProbed && rawProbed.duration > 0) {
           probed = rawProbed;
         }
+      }
+
+      if (probed?.isHevc) {
+        alert(
+          `⚠️ Unsupported Video Codec: HEVC (H.265 / x265)\n\n` +
+          `Selected movie "${videoName}" is encoded in HEVC (H.265 / x265).\n\n` +
+          `Chromium aur HTML5 player is system par HEVC video decode nahi kar paate (screen black rehti hai aur video play nahi hoti).\n\n` +
+          `👉 Kripya standard H.264 (x264) video (.mp4 ya x264 .mkv) use karein jisse video preview aur sabhi clips bina kisi rukawat ke instant play honge!`
+        );
+        setIsPreparingClipper(false);
+        setClipperPrepProgress(null);
+        return;
       }
 
       if (!probed || !probed.duration || probed.duration <= 0) {
@@ -398,63 +431,7 @@ export default function App() {
       .catch((err) => console.warn('Auto-save error:', err));
   };
 
-  const handleAutoTrimAllLines = () => {
-    if (!project || !project.lines.length) return;
 
-    // Save snapshot of current lines so user can undo auto-trim
-    setPreviousLinesSnapshot(JSON.parse(JSON.stringify(project.lines)));
-
-    const formatSec = (secs) => {
-      const m = Math.floor(secs / 60);
-      const s = Math.floor(secs % 60);
-      const frac = Math.floor((secs % 1) * 10);
-      const pad = (n) => n.toString().padStart(2, '0');
-      return `${pad(m)}:${pad(s)}.${frac}`;
-    };
-
-    const updatedLines = project.lines.map((l) => {
-      const startSec = Math.max(0, (l.startTimeMs || 0) / 1000);
-      const endSec = Math.max(
-        startSec + 0.5,
-        (l.endTimeMs || (l.startTimeMs || 0) + 2500) / 1000
-      );
-
-      return {
-        ...l,
-        boundClip: {
-          startSec: Number(startSec.toFixed(2)),
-          endSec: Number(endSec.toFixed(2)),
-          formattedStart: formatSec(startSec),
-          formattedEnd: formatSec(endSec),
-          durationSec: Number((endSec - startSec).toFixed(2)),
-        },
-      };
-    });
-
-    const updatedProj = {
-      ...project,
-      lines: updatedLines,
-    };
-    setProject(updatedProj);
-
-    DesktopProjectStorageService.saveProject(updatedProj)
-      .then(() => refreshSavedProjects())
-      .catch((err) => console.warn('Auto-save error:', err));
-  };
-
-  const handleUndoAutoTrim = () => {
-    if (!previousLinesSnapshot || !project) return;
-    const restoredProj = {
-      ...project,
-      lines: previousLinesSnapshot,
-    };
-    setProject(restoredProj);
-    setPreviousLinesSnapshot(null);
-
-    DesktopProjectStorageService.saveProject(restoredProj)
-      .then(() => refreshSavedProjects())
-      .catch((err) => console.warn('Auto-save error:', err));
-  };
 
   const handleExportVideoClips = async (exportOptions = {}) => {
     if (!project) return;
@@ -528,7 +505,7 @@ export default function App() {
   };
 
   const handleResetProject = () => {
-    if (confirm('Load another video and subtitle file?')) {
+    if (confirm('Back to Home screen?')) {
       setProject(null);
       setVideoFile(null);
       setVideoName('');
@@ -630,125 +607,9 @@ export default function App() {
     }
   };
 
-  // Open Choice Modal for AI Auto-Match
-  const handleStartAutoMatch = () => {
-    if (!project || !project.lines.length || !project.allFrames.length) {
-      alert('Please ensure you have loaded video screenshots and subtitle lines.');
-      return;
-    }
-    setChoiceModalOpen(true);
-  };
-
-  // Run Twelve Labs Multimodal AI Matching (Marengo 3.0)
-  const handleRunTwelveLabsMatch = async () => {
-    setChoiceModalOpen(false);
-    if (!TwelveLabsService.hasApiKey()) {
-      setTwelveLabsModalOpen(true);
-      return;
-    }
-
-    let activeVideo = videoFile;
-    const isVideoValid = (v) => v && (v.filePath || typeof v.slice === 'function' || v instanceof Blob);
-
-    if (!isVideoValid(activeVideo) && window.electronAPI?.openVideoDialog) {
-      activeVideo = await window.electronAPI.openVideoDialog();
-      if (activeVideo) {
-        setVideoFile(activeVideo);
-        setVideoName(activeVideo.name || 'video.mp4');
-      }
-    }
-
-    if (!isVideoValid(activeVideo)) {
-      alert('Original video file is required for Twelve Labs indexing. Please select the video file.');
-      return;
-    }
-
-    setIsMatching(true);
-    setMatchProgress({ percent: 5, message: 'Connecting to Twelve Labs AI (Marengo 3.0)...' });
-
-    try {
-      const suggestions = await TwelveLabsService.matchLinesWithTwelveLabs(
-        project.lines,
-        project.allFrames,
-        activeVideo,
-        (prog) => {
-          setMatchProgress(prog);
-        }
-      );
-      setSemanticSuggestions(suggestions);
-      setReviewModalOpen(true);
-    } catch (err) {
-      alert(
-        `Twelve Labs AI Note: ${
-          err.message || 'Failed to match frames.'
-        }\n\nYou can also run Offline Fast Match if preferred.`
-      );
-    } finally {
-      setIsMatching(false);
-      setMatchProgress(null);
-    }
-  };
-
-
-  // Run Offline Fast Match (Temporal + Luma Variance)
-  const handleRunOfflineMatch = async () => {
-    setChoiceModalOpen(false);
-    setIsMatching(true);
-    setMatchProgress({ percent: 10, message: 'Analyzing frame variance & dialogue timing...' });
-
-    try {
-      const suggestions = await SemanticFrameMatcher.matchLinesToFrames(
-        project.lines,
-        project.allFrames,
-        (prog) => {
-          setMatchProgress({
-            percent: prog.percent,
-            message: `Offline Match: Line ${prog.current}/${prog.total}...`,
-          });
-        }
-      );
-      setSemanticSuggestions(suggestions);
-      setReviewModalOpen(true);
-    } catch (err) {
-      alert(`Auto-Match Error: ${err.message || 'Failed to match frames.'}`);
-    } finally {
-      setIsMatching(false);
-      setMatchProgress(null);
-    }
-  };
-
-  // Apply approved matches from Human-In-The-Loop review modal
-  const handleApplySemanticMatches = (acceptedItems) => {
-    if (!project || !acceptedItems.length) return;
-
-    const updatedLines = [...project.lines];
-    acceptedItems.forEach((item) => {
-      if (updatedLines[item.lineIndex]) {
-        updatedLines[item.lineIndex] = {
-          ...updatedLines[item.lineIndex],
-          boundFrame: item.suggestedFrame,
-        };
-      }
-    });
-
-    const updatedProj = {
-      ...project,
-      lines: updatedLines,
-    };
-
-    setProject(updatedProj);
-
-    // Auto-save changes locally
-    DesktopProjectStorageService.saveProject(updatedProj)
-      .then(() => refreshSavedProjects())
-      .catch((err) => console.warn('Auto-save error:', err));
-
-    alert(`Success! Auto-matched and locked ${acceptedItems.length} screenshots to dialogue lines.`);
-  };
-
   return (
     <div className="app-container">
-      {!project && <Header onOpenTwelveLabsSettings={() => setTwelveLabsModalOpen(true)} />}
+      {!project && <Header />}
 
       <main className={`app-content ${project ? 'app-content-wide' : ''}`}>
         {/* Setup & Configuration Card (When project is not loaded) */}
@@ -891,9 +752,6 @@ export default function App() {
               DesktopProjectStorageService.saveProject(updated).catch(() => {});
             }}
             onBindClipToLine={handleBindClipToLine}
-            onAutoTrimAll={handleAutoTrimAllLines}
-            onUndoAutoTrim={handleUndoAutoTrim}
-            canUndoAutoTrim={Boolean(previousLinesSnapshot)}
             onResetProject={handleResetProject}
             onSaveProject={handleSaveCurrentProject}
             onExportVideoClips={handleExportVideoClips}
@@ -912,10 +770,6 @@ export default function App() {
               aspectRatio={project.aspectRatio}
               onResetProject={handleResetProject}
               onSaveProject={handleSaveCurrentProject}
-              onStartAutoMatch={handleStartAutoMatch}
-              isMatching={isMatching}
-              matchProgress={matchProgress}
-              onOpenTwelveLabsSettings={() => setTwelveLabsModalOpen(true)}
             />
 
             <SubtitleLinesList
@@ -1166,31 +1020,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Semantic Auto-Match Review Modal (Human-In-The-Loop) */}
-      <SemanticReviewModal
-        isOpen={reviewModalOpen}
-        onClose={() => setReviewModalOpen(false)}
-        suggestions={semanticSuggestions}
-        onApplyMatches={handleApplySemanticMatches}
-      />
 
-      {/* Twelve Labs API Key Settings Modal */}
-      <TwelveLabsSettingsModal
-        isOpen={twelveLabsModalOpen}
-        onClose={() => setTwelveLabsModalOpen(false)}
-      />
-
-      {/* Auto Match Engine Choice Modal */}
-      <AutoMatchChoiceModal
-        isOpen={choiceModalOpen}
-        onClose={() => setChoiceModalOpen(false)}
-        onSelectTwelveLabs={handleRunTwelveLabsMatch}
-        onSelectOffline={handleRunOfflineMatch}
-        onOpenSettings={() => {
-          setChoiceModalOpen(false);
-          setTwelveLabsModalOpen(true);
-        }}
-      />
 
       {/* Paste Subtitles Modal */}
       <PasteSubtitlesModal

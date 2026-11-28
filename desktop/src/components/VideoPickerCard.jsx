@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 
 export function VideoPickerCard({
-  appMode = 'screenshots',
+  appMode = 'video_clips',
   onChangeAppMode,
   videoFile,
   videoName,
