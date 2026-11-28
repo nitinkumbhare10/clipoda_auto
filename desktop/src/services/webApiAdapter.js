@@ -1,8 +1,9 @@
 /**
  * Web API Adapter for Clipoda
  * Provides full compatibility for browser environments (Chrome, Firefox, Edge, Safari)
- * connected to the local Clipoda offline web server (localhost).
- * Transparently translates window.electronAPI calls into local REST and SSE endpoints.
+ * whether opened locally (http://localhost:4000) or remotely (e.g. clipoda.netlify.app).
+ * Connects seamlessly to the local background engine if running, or falls back to
+ * pure browser-native execution.
  */
 
 export function initWebApiAdapter() {
@@ -10,11 +11,31 @@ export function initWebApiAdapter() {
     return;
   }
 
-  const API_BASE = window.location.origin;
+  const isLocalHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+  let API_BASE = isLocalHost ? window.location.origin : 'http://127.0.0.1:4000';
+  let isLocalEngineAvailable = isLocalHost;
+
+  // Background health check
+  fetch(`${API_BASE}/api/health`, { method: 'GET' })
+    .then((r) => r.ok && r.json())
+    .then((data) => {
+      if (data && data.status === 'ok') {
+        isLocalEngineAvailable = true;
+        if (window.electronAPI) window.electronAPI.isEngineOnline = true;
+        console.log('🟢 Clipoda Local Hardware Engine connected successfully!');
+      }
+    })
+    .catch(() => {
+      isLocalEngineAvailable = false;
+      if (window.electronAPI) window.electronAPI.isEngineOnline = false;
+      console.log('🌐 Clipoda running in Pure Web / Netlify Client Mode.');
+    });
+
   const progressCallbacks = new Set();
   let eventSource = null;
 
   function ensureEventSource() {
+    if (!isLocalEngineAvailable) return;
     if (!eventSource) {
       try {
         eventSource = new EventSource(`${API_BASE}/api/ffmpeg/progress`);
@@ -32,9 +53,6 @@ export function initWebApiAdapter() {
             console.warn('SSE message parse error:', err);
           }
         };
-        eventSource.onerror = () => {
-          // Automatic retry handled by EventSource
-        };
       } catch (e) {
         console.warn('EventSource initialization note:', e);
       }
@@ -44,9 +62,13 @@ export function initWebApiAdapter() {
   window.electronAPI = {
     isDesktop: false,
     isLocalWeb: true,
+    isEngineOnline: isLocalEngineAvailable,
 
     // Open native video file selection dialog
     openVideoDialog: async () => {
+      if (!isLocalEngineAvailable) {
+        return null; // Triggers fallback to HTML5 file input in browser
+      }
       try {
         const res = await fetch(`${API_BASE}/api/dialog/open-video`, { method: 'POST' });
         const data = await res.json();
@@ -60,13 +82,18 @@ export function initWebApiAdapter() {
         }
         return null;
       } catch (err) {
-        console.error('openVideoDialog error:', err);
+        console.warn('Local engine openVideoDialog unavailable, falling back to browser picker');
+        isLocalEngineAvailable = false;
+        if (window.electronAPI) window.electronAPI.isEngineOnline = false;
         return null;
       }
     },
 
     // Open native subtitle file selection dialog
     openSubtitleDialog: async () => {
+      if (!isLocalEngineAvailable) {
+        return null; // Triggers fallback to HTML5 file input
+      }
       try {
         const res = await fetch(`${API_BASE}/api/dialog/open-subtitle`, { method: 'POST' });
         const data = await res.json();
@@ -79,25 +106,29 @@ export function initWebApiAdapter() {
         }
         return null;
       } catch (err) {
-        console.error('openSubtitleDialog error:', err);
         return null;
       }
     },
 
     // Open native destination folder dialog
     selectFolderDialog: async () => {
+      if (!isLocalEngineAvailable) {
+        return null;
+      }
       try {
         const res = await fetch(`${API_BASE}/api/dialog/select-folder`, { method: 'POST' });
         const data = await res.json();
         return data?.path || null;
       } catch (err) {
-        console.error('selectFolderDialog error:', err);
         return null;
       }
     },
 
     // Open native save ZIP dialog
     saveZipDialog: async (defaultName) => {
+      if (!isLocalEngineAvailable) {
+        return null; // Falls back to standard browser zip download
+      }
       try {
         const res = await fetch(`${API_BASE}/api/dialog/save-zip`, {
           method: 'POST',
@@ -107,13 +138,15 @@ export function initWebApiAdapter() {
         const data = await res.json();
         return data?.path || null;
       } catch (err) {
-        console.error('saveZipDialog error:', err);
         return null;
       }
     },
 
-    // Write file to local disk (e.g. ZIP base64)
+    // Write file to local disk
     writeFile: async (filePath, bufferBase64) => {
+      if (!isLocalEngineAvailable) {
+        return { success: false, error: 'Local engine not connected' };
+      }
       try {
         const res = await fetch(`${API_BASE}/api/fs/write-file`, {
           method: 'POST',
@@ -128,6 +161,9 @@ export function initWebApiAdapter() {
 
     // Trim single clip
     trimVideoClip: async (params) => {
+      if (!isLocalEngineAvailable) {
+        return { success: false, error: 'Local engine required for direct trimming' };
+      }
       try {
         const res = await fetch(`${API_BASE}/api/ffmpeg/trim-clip`, {
           method: 'POST',
@@ -140,8 +176,11 @@ export function initWebApiAdapter() {
       }
     },
 
-    // Batch trim all clips with live progress
+    // Batch trim all clips
     batchTrimClips: async (params) => {
+      if (!isLocalEngineAvailable) {
+        return { success: false, error: 'Local engine required for batch trimming' };
+      }
       try {
         ensureEventSource();
         const res = await fetch(`${API_BASE}/api/ffmpeg/batch-trim`, {
@@ -155,7 +194,7 @@ export function initWebApiAdapter() {
       }
     },
 
-    // Subscribe to batch trim progress updates
+    // Subscribe to progress
     onTrimProgress: (callback) => {
       ensureEventSource();
       progressCallbacks.add(callback);
@@ -164,8 +203,9 @@ export function initWebApiAdapter() {
       };
     },
 
-    // Open folder in system file manager (xdg-open / explorer)
+    // Open folder in system file manager
     openFolder: async (folderPath) => {
+      if (!isLocalEngineAvailable) return false;
       try {
         const res = await fetch(`${API_BASE}/api/shell/open-folder`, {
           method: 'POST',
@@ -181,6 +221,7 @@ export function initWebApiAdapter() {
 
     // Probe video duration, codecs, subtitles
     probeVideo: async (filePath) => {
+      if (!isLocalEngineAvailable || !filePath) return null;
       try {
         const res = await fetch(`${API_BASE}/api/video/probe`, {
           method: 'POST',
@@ -189,13 +230,13 @@ export function initWebApiAdapter() {
         });
         return await res.json();
       } catch (err) {
-        console.error('probeVideo error:', err);
         return null;
       }
     },
 
-    // Extract text subtitles from embedded MKV streams
+    // Extract text subtitles
     extractSubtitles: async (filePath) => {
+      if (!isLocalEngineAvailable || !filePath) return { success: false };
       try {
         const res = await fetch(`${API_BASE}/api/video/extract-subtitles`, {
           method: 'POST',
@@ -208,8 +249,17 @@ export function initWebApiAdapter() {
       }
     },
 
-    // Ensure playable container and faststart HTTP streaming
+    // Ensure playable container
     ensurePlayableMp4: async (filePath) => {
+      if (!isLocalEngineAvailable || !filePath) {
+        return {
+          success: true,
+          path: filePath || '',
+          fileUrl: filePath || '',
+          originalPath: filePath || '',
+          remuxed: false,
+        };
+      }
       try {
         const res = await fetch(`${API_BASE}/api/video/ensure-playable`, {
           method: 'POST',
@@ -225,24 +275,11 @@ export function initWebApiAdapter() {
         return {
           success: false,
           path: filePath,
-          fileUrl: `${API_BASE}/api/video/stream?path=${encodeURIComponent(filePath)}`,
+          fileUrl: filePath,
           originalPath: filePath,
           error: err.message,
         };
       }
     },
-
-    // Fallback: Upload local browser file to server temp directory
-    uploadFile: async (file) => {
-      const formData = new FormData();
-      formData.append('file', file);
-      const res = await fetch(`${API_BASE}/api/upload`, {
-        method: 'POST',
-        body: formData,
-      });
-      return await res.json();
-    },
   };
-
-  console.log('✅ Clipoda Local Web API Adapter Initialized for offline browser session.');
 }

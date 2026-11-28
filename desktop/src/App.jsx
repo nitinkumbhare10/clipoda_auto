@@ -241,6 +241,33 @@ export default function App() {
       }
 
       if (!probed || !probed.duration || probed.duration <= 0) {
+        // Fallback: Measure duration directly via browser HTML5 video element (works seamlessly on Web & Netlify)
+        try {
+          const tempVideo = document.createElement('video');
+          tempVideo.preload = 'metadata';
+          const videoSrc = activeVideoFile.fileUrl ||
+            (activeVideoFile instanceof File || activeVideoFile instanceof Blob ? URL.createObjectURL(activeVideoFile) : '');
+          if (videoSrc) {
+            tempVideo.src = videoSrc;
+            await new Promise((resolve) => {
+              tempVideo.onloadedmetadata = () => resolve();
+              tempVideo.onerror = () => resolve();
+              setTimeout(resolve, 3500);
+            });
+            if (tempVideo.duration && tempVideo.duration > 0) {
+              probed = {
+                duration: tempVideo.duration,
+                width: tempVideo.videoWidth || 1280,
+                height: tempVideo.videoHeight || 720,
+              };
+            }
+          }
+        } catch (e) {
+          console.warn('Browser video duration fallback note:', e);
+        }
+      }
+
+      if (!probed || !probed.duration || probed.duration <= 0) {
         alert(
           `Cannot open video: The file "${videoName}" has an invalid duration (0s) or is incomplete/corrupted. Please choose a valid video file.`
         );

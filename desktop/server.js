@@ -141,7 +141,8 @@ function sendJson(res, statusCode, obj) {
   res.writeHead(statusCode, {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Private-Network': 'true',
+    'Access-Control-Allow-Headers': 'Content-Type, Range',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   });
   res.end(JSON.stringify(obj));
@@ -254,6 +255,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Private-Network': 'true',
       'Access-Control-Allow-Headers': 'Content-Type, Range',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     });
@@ -263,6 +265,12 @@ const server = http.createServer(async (req, res) => {
 
   const reqUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = reqUrl.pathname;
+
+  // 0. Engine Health Check
+  if (pathname === '/api/health') {
+    sendJson(res, 200, { status: 'ok', version: '1.0.0', ffmpeg: true });
+    return;
+  }
 
   // 1. Native Dialogs
   if (pathname === '/api/dialog/open-video' && req.method === 'POST') {
