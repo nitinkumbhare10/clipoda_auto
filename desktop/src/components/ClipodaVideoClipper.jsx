@@ -327,6 +327,9 @@ export function ClipodaVideoClipper({
   const videoSourceUrl = useMemo(() => {
     const raw = project?.videoFile?.fileUrl || project?.videoFile?.path || project?.videoFile?.filePath;
     if (raw && typeof raw === 'string') {
+      if (raw.startsWith('http://') || raw.startsWith('https://')) {
+        return raw;
+      }
       if (raw.startsWith('file://')) {
         try {
           return encodeURI(decodeURI(raw));

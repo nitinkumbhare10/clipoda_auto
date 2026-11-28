@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "web": "node server.js",
     "electron": "electron .",
     "dist:win": "vite build && electron-builder --win",
     "dist:portable": "vite build && electron-builder --win portable",

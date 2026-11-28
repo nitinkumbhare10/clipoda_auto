@@ -2,6 +2,10 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import './styles/app.css';
+import { initWebApiAdapter } from './services/webApiAdapter';
+
+// Automatically adapt Electron API calls when running in a web browser
+initWebApiAdapter();
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
