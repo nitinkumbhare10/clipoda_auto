@@ -74,18 +74,32 @@ export function VideoPickerCard({
   };
 
   const handleNativeVideoPick = async () => {
-    if (window.electronAPI?.openVideoDialog) {
+    if (window.electronAPI?.isDesktop) {
       const res = await window.electronAPI.openVideoDialog();
       if (res) {
         onSelectVideo(res);
       }
-    } else {
-      videoInputRef.current?.click();
+      return;
     }
+
+    if (window.electronAPI?.isEngineOnline && window.electronAPI?.openVideoDialog) {
+      try {
+        const res = await window.electronAPI.openVideoDialog();
+        if (res) {
+          onSelectVideo(res);
+          return;
+        }
+      } catch (err) {
+        console.warn('Native dialog failed, opening browser file picker:', err);
+      }
+    }
+
+    // Always open system file manager in browser / Netlify mode
+    videoInputRef.current?.click();
   };
 
   const handleNativeSubtitlePick = async () => {
-    if (window.electronAPI?.openSubtitleDialog) {
+    if (window.electronAPI?.isDesktop) {
       const res = await window.electronAPI.openSubtitleDialog();
       if (res?.error) {
         alert(res.error);
@@ -94,9 +108,27 @@ export function VideoPickerCard({
       if (res) {
         validateAndSetSubtitle(res.name, res.content);
       }
-    } else {
-      subtitleInputRef.current?.click();
+      return;
     }
+
+    if (window.electronAPI?.isEngineOnline && window.electronAPI?.openSubtitleDialog) {
+      try {
+        const res = await window.electronAPI.openSubtitleDialog();
+        if (res?.error) {
+          alert(res.error);
+          return;
+        }
+        if (res) {
+          validateAndSetSubtitle(res.name, res.content);
+          return;
+        }
+      } catch (err) {
+        console.warn('Native subtitle dialog failed, opening browser file picker:', err);
+      }
+    }
+
+    // Always open system file manager in browser / Netlify mode
+    subtitleInputRef.current?.click();
   };
 
   // Drag and drop support
@@ -139,14 +171,14 @@ export function VideoPickerCard({
         type="file"
         ref={videoInputRef}
         onChange={handleVideoFileChange}
-        accept="video/*"
+        accept="video/*,.mp4,.mkv,.avi,.mov,.webm,.flv,.ts,.wmv,.m4v"
         style={{ display: 'none' }}
       />
       <input
         type="file"
         ref={subtitleInputRef}
         onChange={handleSubtitleFileChange}
-        accept=".srt,.vtt,.txt,text/plain"
+        accept=".srt,.vtt,.txt,.ass,text/plain"
         style={{ display: 'none' }}
       />
 
