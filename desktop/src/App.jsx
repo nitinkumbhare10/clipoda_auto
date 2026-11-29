@@ -8,6 +8,8 @@ import { SubtitleLinesList } from './components/SubtitleLinesList';
 import { VideoFrameExtractor } from './services/frameExtractor';
 import { SubtitleParser } from './services/subtitleParser';
 import { DesktopProjectStorageService } from './services/projectStorage';
+import { AuthService } from './services/authService';
+import { LockScreenModal } from './components/LockScreenModal';
 import { FolderOpen, Play, Trash2, CheckCircle2, Bookmark, Film, Sparkles, Scissors, Loader2 } from 'lucide-react';
 
 export default function App() {
@@ -50,9 +52,28 @@ export default function App() {
   // Saved projects list
   const [savedProjects, setSavedProjects] = useState([]);
 
+  // Remote Authentication state
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  const [authErrorMessage, setAuthErrorMessage] = useState('');
+
   // Apply permanent dark theme attribute to body & listen for trim progress
   useEffect(() => {
     document.body.setAttribute('data-theme', 'dark');
+
+    // Verify remote password session with admin's GitHub repository
+    AuthService.verifyExistingSession().then((res) => {
+      if (res && res.authenticated) {
+        setIsAuthenticated(true);
+      } else if (res && res.error) {
+        setAuthErrorMessage(res.error);
+        setIsAuthenticated(false);
+      } else {
+        setIsAuthenticated(false);
+      }
+      setIsCheckingAuth(false);
+    });
+
     refreshSavedProjects();
 
     if (window.electronAPI?.onTrimProgress) {
@@ -586,6 +607,55 @@ export default function App() {
       }
     }
   };
+
+  if (isCheckingAuth) {
+    return (
+      <div
+        style={{
+          minHeight: '100vh',
+          background: '#030712',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: '#38bdf8',
+          gap: '16px',
+        }}
+      >
+        <div
+          style={{
+            width: '64px',
+            height: '64px',
+            borderRadius: '18px',
+            background: 'rgba(56, 189, 248, 0.1)',
+            border: '1.5px solid rgba(56, 189, 248, 0.4)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxShadow: '0 0 25px rgba(56, 189, 248, 0.25)',
+          }}
+        >
+          <Scissors size={32} color="#38bdf8" style={{ transform: 'rotate(-45deg)' }} />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: '#94a3b8' }}>
+          <Loader2 size={16} className="animate-spin" />
+          <span>Verifying security license...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <LockScreenModal
+        onAuthenticated={() => {
+          setIsAuthenticated(true);
+          setAuthErrorMessage('');
+        }}
+        initialError={authErrorMessage}
+      />
+    );
+  }
 
   return (
     <div className="app-container">

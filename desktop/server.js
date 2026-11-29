@@ -417,15 +417,6 @@ const server = http.createServer(async (req, res) => {
     }
 
     const ext = path.extname(filePath).toLowerCase();
-    if (ext === '.mp4') {
-      sendJson(res, 200, {
-        success: true,
-        path: filePath,
-        originalPath: filePath,
-        remuxed: false,
-      });
-      return;
-    }
 
     try {
       const stats = fs.statSync(filePath);
@@ -433,7 +424,7 @@ const server = http.createServer(async (req, res) => {
       const probeInfo = await new Promise((resolve) => {
         execFile(
           ffprobeExe,
-          ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type', '-of', 'json', filePath],
+          ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type,pix_fmt', '-of', 'json', filePath],
           { maxBuffer: 5 * 1024 * 1024 },
           (err, stdout) => {
             if (err || !stdout) return resolve(null);
@@ -446,6 +437,21 @@ const server = http.createServer(async (req, res) => {
       const aStream = probeInfo?.streams?.find((s) => s.codec_type === 'audio');
       const vCodec = (vStream?.codec_name || '').toLowerCase();
       const aCodec = (aStream?.codec_name || '').toLowerCase();
+      const pixFmt = (vStream?.pix_fmt || '').toLowerCase();
+
+      const is10Bit = pixFmt.includes('10') || pixFmt.includes('12') || pixFmt.includes('le');
+      const isHevc = vCodec === 'hevc' || vCodec === 'h265';
+
+      // If already a standard playable MP4 (H.264 / AVC 8-bit), return directly
+      if (ext === '.mp4' && !isHevc && !is10Bit) {
+        sendJson(res, 200, {
+          success: true,
+          path: filePath,
+          originalPath: filePath,
+          remuxed: false,
+        });
+        return;
+      }
 
       const fileHash = crypto
         .createHash('md5')
@@ -467,11 +473,43 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      const audioArgs = aCodec === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k'];
-      const isHevc = vCodec === 'hevc' || vCodec === 'h265';
-      const tagArgs = isHevc ? ['-tag:v', 'hvc1'] : [];
+      console.log(`Optimizing video container (${ext}, codec: ${vCodec}, pix_fmt: ${pixFmt}) to browser-fast MP4: ${filePath} -> ${outMp4Path}`);
 
-      // Step 1: Lossless Stream Copy
+      const audioArgs = aCodec === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k'];
+
+      // HEVC or 10-bit cannot be played natively by Chromium without hardware decode/licensing.
+      // Ultrafast 8-bit YUV420P preview transcode guarantees 100% instant playback without black screens or lag.
+      if (isHevc || is10Bit) {
+        console.log(`HEVC/10-bit video detected (${vCodec}, ${pixFmt}). Creating ultrafast 8-bit YUV420P preview for seamless playback...`);
+        await runFfmpeg([
+          '-y',
+          '-i', filePath,
+          '-map', '0:v:0',
+          '-map', '0:a:0?',
+          '-c:v', 'libx264',
+          '-pix_fmt', 'yuv420p',
+          '-preset', 'ultrafast',
+          '-crf', '24',
+          '-vf', 'scale=min(1280\\,iw):-2',
+          '-c:a', 'aac',
+          '-b:a', '192k',
+          '-movflags', '+faststart',
+          outMp4Path,
+        ]);
+
+        if (fs.existsSync(outMp4Path) && fs.statSync(outMp4Path).size > 1024) {
+          sendJson(res, 200, {
+            success: true,
+            path: outMp4Path,
+            originalPath: filePath,
+            remuxed: true,
+            cached: false,
+          });
+          return;
+        }
+      }
+
+      // Step 1: Lossless Stream Copy for standard H.264 / AVC 8-bit MKV/WebM
       try {
         await runFfmpeg([
           '-y',
@@ -479,7 +517,6 @@ const server = http.createServer(async (req, res) => {
           '-map', '0:v:0',
           '-map', '0:a:0?',
           '-c:v', 'copy',
-          ...tagArgs,
           ...audioArgs,
           '-movflags', '+faststart',
           outMp4Path,

@@ -1,12 +1,12 @@
 import React from 'react';
-import { Film, Sparkles, Key } from 'lucide-react';
+import { Scissors } from 'lucide-react';
 
 export function Header() {
   return (
     <header className="app-header">
       <div className="header-left">
         <div className="logo-badge">
-          <Film size={22} className="logo-icon" />
+          <Scissors size={22} className="logo-icon" style={{ transform: 'rotate(-45deg)' }} />
         </div>
         <div>
           <div className="title-row">

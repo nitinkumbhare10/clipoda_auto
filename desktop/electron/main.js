@@ -241,15 +241,6 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
   }
 
   const ext = path.extname(filePath).toLowerCase();
-  if (ext === '.mp4') {
-    return {
-      success: true,
-      path: filePath,
-      fileUrl: `file://${filePath}`,
-      originalPath: filePath,
-      remuxed: false,
-    };
-  }
 
   try {
     const stats = fs.statSync(filePath);
@@ -257,12 +248,12 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
       return { success: false, error: 'Video file is too small or empty (< 10KB)' };
     }
 
-    // Probe file streams to check for HEVC and audio codec
+    // Probe file streams to check for HEVC, 10-bit color, and audio codec
     const ffprobeExe = getFfprobePath();
     const probeInfo = await new Promise((res) => {
       execFile(
         ffprobeExe,
-        ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type', '-of', 'json', filePath],
+        ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type,pix_fmt', '-of', 'json', filePath],
         { maxBuffer: 5 * 1024 * 1024 },
         (err, stdout) => {
           if (err || !stdout) return res(null);
@@ -275,6 +266,21 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
     const aStream = probeInfo?.streams?.find((s) => s.codec_type === 'audio');
     const vCodec = (vStream?.codec_name || '').toLowerCase();
     const aCodec = (aStream?.codec_name || '').toLowerCase();
+    const pixFmt = (vStream?.pix_fmt || '').toLowerCase();
+
+    const is10Bit = pixFmt.includes('10') || pixFmt.includes('12') || pixFmt.includes('le');
+    const isHevc = vCodec === 'hevc' || vCodec === 'h265';
+
+    // If already a standard playable MP4 (H.264 / AVC 8-bit), return directly
+    if (ext === '.mp4' && !isHevc && !is10Bit) {
+      return {
+        success: true,
+        path: filePath,
+        fileUrl: `file://${filePath}`,
+        originalPath: filePath,
+        remuxed: false,
+      };
+    }
 
     const cacheDir = path.join(app.getPath('temp'), 'clipoda_preview_cache');
     if (!fs.existsSync(cacheDir)) {
@@ -303,14 +309,43 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
       };
     }
 
-    console.log(`Optimizing video container (${ext}, codec: ${vCodec}) to browser-fast MP4: ${filePath} -> ${outMp4Path}`);
+    console.log(`Optimizing video container (${ext}, codec: ${vCodec}, pix_fmt: ${pixFmt}) to browser-fast MP4: ${filePath} -> ${outMp4Path}`);
 
-    // If audio is already AAC, copy audio stream directly (-c:a copy) for 10x faster remuxing!
     const audioArgs = aCodec === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k'];
-    const isHevc = vCodec === 'hevc' || vCodec === 'h265';
-    const tagArgs = isHevc ? ['-tag:v', 'hvc1'] : [];
 
-    // Step 1: Lossless Stream Copy (-c:v copy, audioArgs, -movflags +faststart)
+    // HEVC or 10-bit cannot be played natively by Chromium without hardware decode/licensing.
+    // Ultrafast 8-bit YUV420P preview transcode guarantees 100% instant playback without black screens or lag.
+    if (isHevc || is10Bit) {
+      console.log(`HEVC/10-bit video detected (${vCodec}, ${pixFmt}). Creating ultrafast 8-bit YUV420P preview for seamless playback...`);
+      await runFfmpeg([
+        '-y',
+        '-i', filePath,
+        '-map', '0:v:0',
+        '-map', '0:a:0?',
+        '-c:v', 'libx264',
+        '-pix_fmt', 'yuv420p',
+        '-preset', 'ultrafast',
+        '-crf', '24',
+        '-vf', 'scale=min(1280\\,iw):-2',
+        '-c:a', 'aac',
+        '-b:a', '192k',
+        '-movflags', '+faststart',
+        outMp4Path,
+      ]);
+
+      if (fs.existsSync(outMp4Path) && fs.statSync(outMp4Path).size > 1024) {
+        return {
+          success: true,
+          path: outMp4Path,
+          fileUrl: `file://${outMp4Path}`,
+          originalPath: filePath,
+          remuxed: true,
+          cached: false,
+        };
+      }
+    }
+
+    // Step 1: Lossless Stream Copy (-c:v copy, audioArgs, -movflags +faststart) for standard 8-bit H.264 MKV/WebM
     // 100% original video pixels & resolution preserved, runs at disk write speeds
     try {
       await runFfmpeg([
@@ -319,7 +354,6 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
         '-map', '0:v:0',
         '-map', '0:a:0?',
         '-c:v', 'copy',
-        ...tagArgs,
         ...audioArgs,
         '-movflags', '+faststart',
         outMp4Path,
