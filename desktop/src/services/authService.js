@@ -6,9 +6,9 @@
  */
 
 const REMOTE_CONFIG_URL =
-  'https://raw.githubusercontent.com/nitinkumbhare10/clipoda/master/desktop/license.json';
+  'https://raw.githubusercontent.com/nitinkumbhare10/clipoda-license/main/license.json';
 const FALLBACK_CONFIG_URL =
-  'https://raw.githubusercontent.com/nitinkumbhare10/clipoda/main/desktop/license.json';
+  'https://raw.githubusercontent.com/nitinkumbhare10/clipoda-license/master/license.json';
 
 const STORAGE_KEY = 'clipoda_auth_session';
 
