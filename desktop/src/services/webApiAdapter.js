@@ -282,6 +282,29 @@ export function initWebApiAdapter() {
       }
     },
 
+    getClipPreview: async (filePath, startTimeSec, durationSec) => {
+      if (!isLocalEngineAvailable || !filePath) return null;
+      try {
+        const res = await fetch(`${API_BASE}/api/video/clip-preview`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filePath, startTimeSec, durationSec }),
+        });
+        const data = await res.json();
+        if (data && data.success && data.path) {
+          data.fileUrl = `${API_BASE}/api/video/stream?path=${encodeURIComponent(data.path)}`;
+        }
+        return data;
+      } catch (err) {
+        return { success: false, error: err.message };
+      }
+    },
+
+    openInVlc: async (filePath, startTimeSec) => {
+      // In web browser mode, VLC cannot be directly spawned from browser JS
+      return { success: false, error: 'External player launch only available in Desktop App' };
+    },
+
     // Stream local browser File to local server cache so native FFmpeg can process and stream MKV
     uploadFile: async (file) => {
       if (!isLocalEngineAvailable || !file) return null;

@@ -314,35 +314,20 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
     const audioArgs = aCodec === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k'];
 
     // HEVC or 10-bit cannot be played natively by Chromium without hardware decode/licensing.
-    // Ultrafast 8-bit YUV420P preview transcode guarantees 100% instant playback without black screens or lag.
+    // Instead of freezing the user's PC with a 30-minute full-movie transcode, we activate the
+    // on-demand smart clip engine: 5-second preview slices are generated in ~2 seconds on click!
     if (isHevc || is10Bit) {
-      console.log(`HEVC/10-bit video detected (${vCodec}, ${pixFmt}). Creating ultrafast 8-bit YUV420P preview for seamless playback...`);
-      await runFfmpeg([
-        '-y',
-        '-i', filePath,
-        '-map', '0:v:0',
-        '-map', '0:a:0?',
-        '-c:v', 'libx264',
-        '-pix_fmt', 'yuv420p',
-        '-preset', 'ultrafast',
-        '-crf', '24',
-        '-vf', 'scale=min(1280\\,iw):-2',
-        '-c:a', 'aac',
-        '-b:a', '192k',
-        '-movflags', '+faststart',
-        outMp4Path,
-      ]);
-
-      if (fs.existsSync(outMp4Path) && fs.statSync(outMp4Path).size > 1024) {
-        return {
-          success: true,
-          path: outMp4Path,
-          fileUrl: `file://${outMp4Path}`,
-          originalPath: filePath,
-          remuxed: true,
-          cached: false,
-        };
-      }
+      console.log(`HEVC/10-bit video detected (${vCodec}, ${pixFmt}). Using smart on-demand clip preview engine.`);
+      return {
+        success: true,
+        path: filePath,
+        fileUrl: `file://${filePath}`,
+        originalPath: filePath,
+        isHevcOr10Bit: true,
+        needsClipPreview: true,
+        codec: vCodec,
+        pixFmt: pixFmt,
+      };
     }
 
     // Step 1: Lossless Stream Copy (-c:v copy, audioArgs, -movflags +faststart) for standard 8-bit H.264 MKV/WebM
@@ -412,6 +397,111 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
       error: err.message,
     };
   }
+});
+
+// Fast On-Demand Clip Preview (Transcodes only 5-10 seconds in ~2s, then caches it)
+ipcMain.handle('video:getClipPreview', async (event, { filePath, startTimeSec, durationSec }) => {
+  if (!filePath || !fs.existsSync(filePath)) {
+    return { success: false, error: 'File not found' };
+  }
+
+  const start = Math.max(0, parseFloat(startTimeSec) || 0);
+  const dur = Math.max(1, Math.min(30, parseFloat(durationSec) || 5));
+
+  const cacheDir = path.join(app.getPath('temp'), 'clipoda_preview_cache');
+  if (!fs.existsSync(cacheDir)) {
+    fs.mkdirSync(cacheDir, { recursive: true });
+  }
+
+  const stats = fs.statSync(filePath);
+  const hash = crypto
+    .createHash('md5')
+    .update(`${filePath}_${stats.size}_${start.toFixed(2)}_${dur.toFixed(2)}`)
+    .digest('hex')
+    .slice(0, 14);
+
+  const outClipPath = path.join(cacheDir, `clip_${hash}.mp4`);
+
+  if (fs.existsSync(outClipPath) && fs.statSync(outClipPath).size > 1024) {
+    return {
+      success: true,
+      path: outClipPath,
+      fileUrl: `file://${outClipPath}`,
+      cached: true,
+    };
+  }
+
+  try {
+    await runFfmpeg([
+      '-y',
+      '-ss', String(start),
+      '-t', String(dur),
+      '-i', filePath,
+      '-map', '0:v:0',
+      '-map', '0:a:0?',
+      '-c:v', 'libx264',
+      '-pix_fmt', 'yuv420p',
+      '-preset', 'ultrafast',
+      '-crf', '24',
+      '-vf', 'scale=min(1280\\,iw):-2',
+      '-c:a', 'aac',
+      '-b:a', '192k',
+      '-movflags', '+faststart',
+      outClipPath,
+    ]);
+
+    if (fs.existsSync(outClipPath) && fs.statSync(outClipPath).size > 1024) {
+      return {
+        success: true,
+        path: outClipPath,
+        fileUrl: `file://${outClipPath}`,
+        cached: false,
+      };
+    }
+    return { success: false, error: 'Generated preview is empty' };
+  } catch (err) {
+    console.error('getClipPreview error:', err);
+    return { success: false, error: err.message };
+  }
+});
+
+// Launch original video in external native player (VLC / MPV) at exact timestamp
+ipcMain.handle('video:openInVlc', async (event, { filePath, startTimeSec }) => {
+  if (!filePath || !fs.existsSync(filePath)) {
+    return { success: false, error: 'File not found' };
+  }
+  const start = Math.max(0, Math.floor(parseFloat(startTimeSec) || 0));
+  const isWin = process.platform === 'win32';
+
+  if (isWin) {
+    const vlcPaths = [
+      'C:\\Program Files\\VideoLAN\\VLC\\vlc.exe',
+      'C:\\Program Files (x86)\\VideoLAN\\VLC\\vlc.exe',
+    ];
+    let vlcExe = vlcPaths.find((p) => fs.existsSync(p));
+    if (vlcExe) {
+      execFile(vlcExe, [`--start-time=${start}`, filePath]);
+      return { success: true, app: 'VLC' };
+    }
+  } else {
+    // Linux / Mac
+    try {
+      execFile('vlc', [`--start-time=${start}`, filePath], (err) => {
+        if (err) {
+          execFile('mpv', [`--start=${start}`, filePath], (mpvErr) => {
+            if (mpvErr) shell.openPath(filePath);
+          });
+        }
+      });
+      return { success: true, app: 'VLC' };
+    } catch {
+      shell.openPath(filePath);
+      return { success: true, fallback: true };
+    }
+  }
+
+  shell.openPath(filePath);
+  return { success: true, fallback: true };
 });
 
 // Native file save dialog (e.g. for ZIP or frames)

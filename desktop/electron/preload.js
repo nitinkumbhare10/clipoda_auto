@@ -19,6 +19,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   probeVideo: (filePath) => ipcRenderer.invoke('video:probe', filePath),
   extractSubtitles: (filePath) => ipcRenderer.invoke('video:extractSubtitles', filePath),
   ensurePlayableMp4: (filePath) => ipcRenderer.invoke('video:ensurePlayableMp4', filePath),
+  getClipPreview: (filePath, startTimeSec, durationSec) =>
+    ipcRenderer.invoke('video:getClipPreview', { filePath, startTimeSec, durationSec }),
+  openInVlc: (filePath, startTimeSec) =>
+    ipcRenderer.invoke('video:openInVlc', { filePath, startTimeSec }),
   isDesktop: true,
 });
 

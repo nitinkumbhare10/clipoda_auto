@@ -478,35 +478,19 @@ const server = http.createServer(async (req, res) => {
       const audioArgs = aCodec === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k'];
 
       // HEVC or 10-bit cannot be played natively by Chromium without hardware decode/licensing.
-      // Ultrafast 8-bit YUV420P preview transcode guarantees 100% instant playback without black screens or lag.
+      // Return immediately so the on-demand smart clip engine can preview clips in 2 seconds!
       if (isHevc || is10Bit) {
-        console.log(`HEVC/10-bit video detected (${vCodec}, ${pixFmt}). Creating ultrafast 8-bit YUV420P preview for seamless playback...`);
-        await runFfmpeg([
-          '-y',
-          '-i', filePath,
-          '-map', '0:v:0',
-          '-map', '0:a:0?',
-          '-c:v', 'libx264',
-          '-pix_fmt', 'yuv420p',
-          '-preset', 'ultrafast',
-          '-crf', '24',
-          '-vf', 'scale=min(1280\\,iw):-2',
-          '-c:a', 'aac',
-          '-b:a', '192k',
-          '-movflags', '+faststart',
-          outMp4Path,
-        ]);
-
-        if (fs.existsSync(outMp4Path) && fs.statSync(outMp4Path).size > 1024) {
-          sendJson(res, 200, {
-            success: true,
-            path: outMp4Path,
-            originalPath: filePath,
-            remuxed: true,
-            cached: false,
-          });
-          return;
-        }
+        console.log(`HEVC/10-bit video detected (${vCodec}, ${pixFmt}). Using smart on-demand clip preview engine.`);
+        sendJson(res, 200, {
+          success: true,
+          path: filePath,
+          originalPath: filePath,
+          isHevcOr10Bit: true,
+          needsClipPreview: true,
+          codec: vCodec,
+          pixFmt: pixFmt,
+        });
+        return;
       }
 
       // Step 1: Lossless Stream Copy for standard H.264 / AVC 8-bit MKV/WebM
@@ -571,6 +555,76 @@ const server = http.createServer(async (req, res) => {
         originalPath: filePath,
         error: err.message,
       });
+    }
+    return;
+  }
+
+  // Fast On-Demand Clip Preview API
+  if (pathname === '/api/video/clip-preview' && req.method === 'POST') {
+    const body = await parseJsonBody(req);
+    const { filePath, startTimeSec, durationSec } = body;
+    if (!filePath || !fs.existsSync(filePath)) {
+      sendJson(res, 400, { success: false, error: 'File not found' });
+      return;
+    }
+
+    const start = Math.max(0, parseFloat(startTimeSec) || 0);
+    const dur = Math.max(1, Math.min(30, parseFloat(durationSec) || 5));
+
+    if (!fs.existsSync(CACHE_DIR)) {
+      fs.mkdirSync(CACHE_DIR, { recursive: true });
+    }
+
+    const stats = fs.statSync(filePath);
+    const hash = crypto
+      .createHash('md5')
+      .update(`${filePath}_${stats.size}_${start.toFixed(2)}_${dur.toFixed(2)}`)
+      .digest('hex')
+      .slice(0, 14);
+
+    const outClipPath = path.join(CACHE_DIR, `clip_${hash}.mp4`);
+
+    if (fs.existsSync(outClipPath) && fs.statSync(outClipPath).size > 1024) {
+      sendJson(res, 200, {
+        success: true,
+        path: outClipPath,
+        streamUrl: `/stream?path=${encodeURIComponent(outClipPath)}`,
+        cached: true,
+      });
+      return;
+    }
+
+    try {
+      await runFfmpeg([
+        '-y',
+        '-ss', String(start),
+        '-t', String(dur),
+        '-i', filePath,
+        '-map', '0:v:0',
+        '-map', '0:a:0?',
+        '-c:v', 'libx264',
+        '-pix_fmt', 'yuv420p',
+        '-preset', 'ultrafast',
+        '-crf', '24',
+        '-vf', 'scale=min(1280\\,iw):-2',
+        '-c:a', 'aac',
+        '-b:a', '192k',
+        '-movflags', '+faststart',
+        outClipPath,
+      ]);
+
+      if (fs.existsSync(outClipPath) && fs.statSync(outClipPath).size > 1024) {
+        sendJson(res, 200, {
+          success: true,
+          path: outClipPath,
+          streamUrl: `/stream?path=${encodeURIComponent(outClipPath)}`,
+          cached: false,
+        });
+        return;
+      }
+      sendJson(res, 500, { success: false, error: 'Empty preview clip' });
+    } catch (err) {
+      sendJson(res, 500, { success: false, error: err.message });
     }
     return;
   }

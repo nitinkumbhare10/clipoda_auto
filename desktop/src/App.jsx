@@ -114,6 +114,8 @@ export default function App() {
               fileUrl: res.fileUrl,
               originalPath: res.originalPath || filePath,
               isRemuxed: !!res.remuxed,
+              needsClipPreview: !!res.needsClipPreview,
+              isHevcOr10Bit: !!res.isHevcOr10Bit,
             };
           });
         }
@@ -239,6 +241,8 @@ export default function App() {
               fileUrl: playableRes.fileUrl,
               originalPath: playableRes.originalPath || rawPath,
               isRemuxed: !!playableRes.remuxed,
+              needsClipPreview: !!playableRes.needsClipPreview,
+              isHevcOr10Bit: !!playableRes.isHevcOr10Bit,
             };
             setVideoFile(activeVideoFile);
           }

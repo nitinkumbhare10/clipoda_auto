@@ -31,6 +31,7 @@ import {
   FileText,
   Upload,
   ArrowLeft,
+  ExternalLink,
 } from 'lucide-react';
 import { SubtitleParser } from '../services/subtitleParser';
 
@@ -295,6 +296,24 @@ export function ClipodaVideoClipper({
   const [exportMuteAudio, setExportMuteAudio] = useState(false);
   const [exportFlipHorizontal, setExportFlipHorizontal] = useState(false);
 
+  // On-demand Smart Clip Preview state (for 10-bit HEVC / MKV files)
+  const [clipPreviewUrl, setClipPreviewUrl] = useState('');
+  const [isLoadingClipPreview, setIsLoadingClipPreview] = useState(false);
+
+  const isClipPreviewMode = useMemo(() => {
+    const vf = project?.videoFile;
+    if (!vf) return false;
+    const p = (vf.originalPath || vf.path || vf.filePath || '').toLowerCase();
+    return !!(
+      vf.needsClipPreview ||
+      vf.isHevcOr10Bit ||
+      p.endsWith('.mkv') ||
+      p.includes('10bit') ||
+      p.includes('hevc') ||
+      p.includes('x265')
+    );
+  }, [project?.videoFile]);
+
   // Script / Dialogue Import Modal State
   const [showScriptModal, setShowScriptModal] = useState(false);
   const [scriptInputText, setScriptInputText] = useState('');
@@ -325,6 +344,22 @@ export function ClipodaVideoClipper({
 
   // Video source URL with clean URI encoding for spaces and special characters
   const videoSourceUrl = useMemo(() => {
+    if (isClipPreviewMode && clipPreviewUrl) {
+      if (clipPreviewUrl.startsWith('http://') || clipPreviewUrl.startsWith('https://')) {
+        return clipPreviewUrl;
+      }
+      if (clipPreviewUrl.startsWith('file://')) {
+        try {
+          return encodeURI(decodeURI(clipPreviewUrl));
+        } catch {
+          return clipPreviewUrl;
+        }
+      }
+      const normalized = clipPreviewUrl.replace(/\\/g, '/');
+      const prefix = normalized.startsWith('/') ? 'file://' : 'file:///';
+      return encodeURI(`${prefix}${normalized}`);
+    }
+
     const raw = project?.videoFile?.fileUrl || project?.videoFile?.path || project?.videoFile?.filePath;
     if (raw && typeof raw === 'string') {
       if (raw.startsWith('http://') || raw.startsWith('https://')) {
@@ -345,7 +380,7 @@ export function ClipodaVideoClipper({
       return URL.createObjectURL(project.videoFile);
     }
     return '';
-  }, [project?.videoFile]);
+  }, [isClipPreviewMode, clipPreviewUrl, project?.videoFile]);
 
   // Subtitle dialogue audio window (in seconds)
   const subStartSec = useMemo(() => {
@@ -385,6 +420,59 @@ export function ClipodaVideoClipper({
     formattedStart: '00:00.0',
     formattedEnd: formatSec(segmentDuration || 5),
   };
+
+  // On-demand Smart Clip Preview Effect (loads 5s HD preview for HEVC/MKVs in ~2s)
+  useEffect(() => {
+    if (!isClipPreviewMode || !project?.videoFile) return;
+
+    let isMounted = true;
+    const rawPath = project.videoFile.originalPath || project.videoFile.path || project.videoFile.filePath;
+    if (!rawPath) return;
+
+    setIsLoadingClipPreview(true);
+    const startSec = activeClip.startSec || 0;
+    const durSec = activeClip.durationSec || (segmentDuration || 5);
+
+    if (window.electronAPI?.getClipPreview) {
+      window.electronAPI
+        .getClipPreview(rawPath, startSec, durSec)
+        .then((res) => {
+          if (!isMounted) return;
+          setIsLoadingClipPreview(false);
+          if (res && res.success && (res.fileUrl || res.path)) {
+            const url = res.fileUrl || `file://${res.path}`;
+            setClipPreviewUrl(url);
+          }
+        })
+        .catch((err) => {
+          if (isMounted) setIsLoadingClipPreview(false);
+          console.warn('Clip preview fetch note:', err);
+        });
+
+      // Background pre-fetch next clip
+      const nextIdx = activeClipIndex + 1;
+      if (movieSlices[nextIdx]) {
+        const nextSlice = movieSlices[nextIdx];
+        window.electronAPI
+          .getClipPreview(rawPath, nextSlice.startSec, nextSlice.durationSec)
+          .catch(() => {});
+      }
+    } else {
+      setIsLoadingClipPreview(false);
+    }
+
+    return () => {
+      isMounted = false;
+    };
+  }, [
+    isClipPreviewMode,
+    activeClip.startSec,
+    activeClip.durationSec,
+    activeClipIndex,
+    project?.videoFile,
+    segmentDuration,
+    movieSlices,
+  ]);
 
   // Filtered lines for the Line Grid Modal
   const filteredLines = useMemo(() => {
@@ -476,7 +564,9 @@ export function ClipodaVideoClipper({
         setMergedClips(extra);
 
         if (videoRef.current) {
-          videoRef.current.currentTime = first.startSec;
+          if (!isClipPreviewMode) {
+            videoRef.current.currentTime = first.startSec;
+          }
         }
         setCurrentTime(first.startSec);
       } else {
@@ -488,7 +578,9 @@ export function ClipodaVideoClipper({
         setPrimaryTrimEnd(e);
         setMergedClips([]);
         if (videoRef.current) {
-          videoRef.current.currentTime = s;
+          if (!isClipPreviewMode) {
+            videoRef.current.currentTime = s;
+          }
         }
         setCurrentTime(s);
       }
@@ -530,11 +622,13 @@ export function ClipodaVideoClipper({
       setPrimaryTrimEnd(end);
       setMergedClips([]);
       if (videoRef.current) {
-        videoRef.current.currentTime = start;
+        if (!isClipPreviewMode) {
+          videoRef.current.currentTime = start;
+        }
       }
       setCurrentTime(start);
     }
-  }, [activeLineIndex, currentLine?.id, subStartSec, segmentDuration, lines, movieSlices.length]);
+  }, [activeLineIndex, currentLine?.id, subStartSec, segmentDuration, lines, movieSlices.length, isClipPreviewMode]);
 
   // Reliable frame seek & play helper without premature timeouts or stutter
   const seekAndPlay = useCallback((targetTime, onPlaybackStarted) => {
@@ -562,8 +656,12 @@ export function ClipodaVideoClipper({
       }
     };
 
+    const localTarget = isClipPreviewMode
+      ? Math.max(0, Math.min(activeClip.durationSec || 5, targetTime - activeClip.startSec))
+      : targetTime;
+
     // If playhead is already at target time and not seeking, play immediately!
-    if (Math.abs(vid.currentTime - targetTime) < 0.04 && !vid.seeking) {
+    if (Math.abs(vid.currentTime - localTarget) < 0.04 && !vid.seeking) {
       doPlay();
       return;
     }
@@ -583,7 +681,8 @@ export function ClipodaVideoClipper({
     const onSeeked = () => {
       if (finished) return;
       cleanup();
-      setCurrentTime(vid.currentTime);
+      const globalNow = isClipPreviewMode ? activeClip.startSec + vid.currentTime : vid.currentTime;
+      setCurrentTime(globalNow);
       doPlay();
     };
 
@@ -597,9 +696,9 @@ export function ClipodaVideoClipper({
       doPlay();
     }, 3500);
 
-    vid.currentTime = targetTime;
+    vid.currentTime = localTarget;
     setCurrentTime(targetTime);
-  }, [exportMuteAudio]);
+  }, [exportMuteAudio, isClipPreviewMode, activeClip.startSec, activeClip.durationSec]);
 
   // When activeClip changes (via navigation or selector), snap primary trim points
   const handleSelectClipIndex = useCallback((newIdx) => {
@@ -612,7 +711,7 @@ export function ClipodaVideoClipper({
       setCurrentTime(slice.startSec);
       if (videoRef.current) {
         videoRef.current.pause();
-        if (Math.abs(videoRef.current.currentTime - slice.startSec) > 0.04) {
+        if (!isClipPreviewMode && Math.abs(videoRef.current.currentTime - slice.startSec) > 0.04) {
           videoRef.current.currentTime = slice.startSec;
         }
       }
@@ -625,13 +724,32 @@ export function ClipodaVideoClipper({
       activePreviewPartRef.current = null;
       showConfirmationToast(`Switched to Clip #${slice.clipNumber} (${slice.durationSec}s)`, 'info');
     }
-  }, [movieSlices, showConfirmationToast]);
+  }, [movieSlices, showConfirmationToast, isClipPreviewMode]);
 
   // Track playback time and enforce strict clip boundaries
   const handleTimeUpdate = () => {
     if (!videoRef.current) return;
     // Ignore intermediate timeupdates while decoder is seeking
     if (videoRef.current.seeking) return;
+
+    if (isClipPreviewMode) {
+      const localT = videoRef.current.currentTime;
+      const globalT = activeClip.startSec + localT;
+      setCurrentTime(globalT);
+
+      const localTrimEnd = Math.max(0, primaryTrimEnd - activeClip.startSec);
+      const localTrimStart = Math.max(0, primaryTrimStart - activeClip.startSec);
+
+      if (localT >= localTrimEnd) {
+        if (isLoopingClip) {
+          seekAndPlay(primaryTrimStart);
+        } else {
+          videoRef.current.pause();
+          setIsPlaying(false);
+        }
+      }
+      return;
+    }
 
     const t = videoRef.current.currentTime;
     setCurrentTime(t);
@@ -657,9 +775,12 @@ export function ClipodaVideoClipper({
 
   const handleLoadedMetadata = () => {
     if (videoRef.current) {
-      const dur = videoRef.current.duration;
-      if (typeof dur === 'number' && !isNaN(dur) && isFinite(dur) && dur > 0) {
-        setDuration(dur);
+      // If project has videoDuration already, never let a 5s clip preview overwrite it!
+      if (!project?.videoDuration || project.videoDuration <= 0) {
+        const dur = videoRef.current.duration;
+        if (typeof dur === 'number' && !isNaN(dur) && isFinite(dur) && dur > 0) {
+          setDuration(dur);
+        }
       }
     }
   };
@@ -677,14 +798,14 @@ export function ClipodaVideoClipper({
       activePreviewPartRef.current = null;
     } else {
       const vid = videoRef.current;
-      // If currentTime is at or beyond the trim end, or before trim start, restart from start of clip
+      const effectiveCurrent = isClipPreviewMode ? currentTime : vid.currentTime;
       if (
-        vid.currentTime >= primaryTrimEnd - 0.05 ||
-        vid.currentTime < primaryTrimStart - 0.05
+        effectiveCurrent >= primaryTrimEnd - 0.05 ||
+        effectiveCurrent < primaryTrimStart - 0.05
       ) {
         seekAndPlay(primaryTrimStart);
       } else {
-        seekAndPlay(vid.currentTime);
+        seekAndPlay(effectiveCurrent);
       }
     }
   };
@@ -1294,25 +1415,49 @@ export function ClipodaVideoClipper({
                 </div>
               )}
 
-              {/* Big Play overlay icon on pause */}
-              {!isPlaying && (
+              {/* On-demand Smart Clip Loader Overlay */}
+              {isLoadingClipPreview ? (
                 <div
                   style={{
                     position: 'absolute',
-                    width: '62px',
-                    height: '62px',
-                    borderRadius: '50%',
-                    background: 'rgba(0, 0, 0, 0.65)',
-                    border: '2px solid rgba(255, 255, 255, 0.4)',
+                    inset: 0,
+                    background: 'rgba(2, 6, 23, 0.85)',
                     display: 'flex',
+                    flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    color: '#ffffff',
-                    boxShadow: '0 4px 20px rgba(0, 0, 0, 0.5)',
+                    gap: '12px',
+                    zIndex: 20,
                   }}
                 >
-                  <Play size={28} style={{ marginLeft: '4px' }} />
+                  <Loader2 size={36} className="spin" color="#38bdf8" />
+                  <span style={{ fontSize: '13px', fontWeight: '700', color: '#e0f2fe' }}>
+                    Loading Clip #{activeClip.clipNumber} Preview...
+                  </span>
+                  <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                    Generating 5s slice from 10-bit MKV
+                  </span>
                 </div>
+              ) : (
+                !isPlaying && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      width: '62px',
+                      height: '62px',
+                      borderRadius: '50%',
+                      background: 'rgba(0, 0, 0, 0.65)',
+                      border: '2px solid rgba(255, 255, 255, 0.4)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: '#ffffff',
+                      boxShadow: '0 4px 20px rgba(0, 0, 0, 0.5)',
+                    }}
+                  >
+                    <Play size={28} style={{ marginLeft: '4px' }} />
+                  </div>
+                )
               )}
 
               {/* Current Time Badge */}
@@ -1591,6 +1736,23 @@ export function ClipodaVideoClipper({
                   <span>New</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                className="action-pill-btn"
+                style={{ color: '#fb923c', borderColor: 'rgba(251, 146, 60, 0.4)' }}
+                onClick={() => {
+                  const rawPath = project?.videoFile?.originalPath || project?.videoFile?.path || project?.videoFile?.filePath;
+                  if (window.electronAPI?.openInVlc && rawPath) {
+                    window.electronAPI.openInVlc(rawPath, currentTime);
+                    showConfirmationToast(`Opening original video in VLC at ${formatSec(currentTime)}...`, 'info');
+                  }
+                }}
+                title="Watch original full movie at current timestamp in external VLC Player"
+              >
+                <ExternalLink size={13} />
+                <span>Open in VLC</span>
+              </button>
             </div>
 
             {/* Inline Real-time Export Progress */}
@@ -1854,7 +2016,13 @@ export function ClipodaVideoClipper({
                 setPrimaryTrimEnd(trimEnd);
               }}
               onSeek={(t) => {
-                if (videoRef.current) videoRef.current.currentTime = t;
+                if (videoRef.current) {
+                  if (isClipPreviewMode) {
+                    videoRef.current.currentTime = Math.max(0, Math.min(activeClip.durationSec || 5, t - activeClip.startSec));
+                  } else {
+                    videoRef.current.currentTime = t;
+                  }
+                }
                 setCurrentTime(t);
               }}
               formatSec={formatSec}
@@ -1872,7 +2040,13 @@ export function ClipodaVideoClipper({
                 currentTime={currentTime}
                 onTrimChange={(newTrim) => handleUpdateMergedTrim(mClip.id, newTrim)}
                 onSeek={(t) => {
-                  if (videoRef.current) videoRef.current.currentTime = t;
+                  if (videoRef.current) {
+                    if (isClipPreviewMode) {
+                      videoRef.current.currentTime = Math.max(0, Math.min(activeClip.durationSec || 5, t - activeClip.startSec));
+                    } else {
+                      videoRef.current.currentTime = t;
+                    }
+                  }
                   setCurrentTime(t);
                 }}
                 formatSec={formatSec}
