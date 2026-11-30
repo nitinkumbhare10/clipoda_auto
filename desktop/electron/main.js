@@ -399,8 +399,22 @@ ipcMain.handle('video:ensurePlayableMp4', async (event, filePath) => {
   }
 });
 
+let activePreviewChild = null;
+let activePreviewTmpPath = null;
+
+function cancelActivePreview() {
+  if (activePreviewChild) {
+    try { activePreviewChild.kill('SIGKILL'); } catch {}
+    activePreviewChild = null;
+  }
+  if (activePreviewTmpPath) {
+    try { if (fs.existsSync(activePreviewTmpPath)) fs.unlinkSync(activePreviewTmpPath); } catch {}
+    activePreviewTmpPath = null;
+  }
+}
+
 // Fast On-Demand Clip Preview (Transcodes only 5-10 seconds in ~2s, then caches it)
-ipcMain.handle('video:getClipPreview', async (event, { filePath, startTimeSec, durationSec }) => {
+ipcMain.handle('video:getClipPreview', async (event, { filePath, startTimeSec, durationSec, isPrefetch = false }) => {
   if (!filePath || !fs.existsSync(filePath)) {
     return { success: false, error: 'File not found' };
   }
@@ -431,38 +445,70 @@ ipcMain.handle('video:getClipPreview', async (event, { filePath, startTimeSec, d
     };
   }
 
-  try {
-    await runFfmpeg([
-      '-y',
-      '-ss', String(start),
-      '-t', String(dur),
-      '-i', filePath,
-      '-map', '0:v:0',
-      '-map', '0:a:0?',
-      '-c:v', 'libx264',
-      '-pix_fmt', 'yuv420p',
-      '-preset', 'ultrafast',
-      '-crf', '24',
-      '-vf', 'scale=min(1280\\,iw):-2',
-      '-c:a', 'aac',
-      '-b:a', '192k',
-      '-movflags', '+faststart',
-      outClipPath,
-    ]);
-
-    if (fs.existsSync(outClipPath) && fs.statSync(outClipPath).size > 1024) {
-      return {
-        success: true,
-        path: outClipPath,
-        fileUrl: `file://${outClipPath}`,
-        cached: false,
-      };
-    }
-    return { success: false, error: 'Generated preview is empty' };
-  } catch (err) {
-    console.error('getClipPreview error:', err);
-    return { success: false, error: err.message };
+  // Never let background prefetch compete with an active preview or pile up FFmpeg processes
+  if (isPrefetch && activePreviewChild) {
+    return { success: false, skipped: true };
   }
+  if (!isPrefetch) {
+    cancelActivePreview();
+  }
+
+  const tmpClipPath = `${outClipPath}.${Date.now()}.tmp.mp4`;
+  const ffmpegExe = getFfmpegPath();
+  const args = [
+    '-y',
+    '-ss', String(start),
+    '-i', filePath,
+    '-t', String(dur),
+    '-map', '0:v:0',
+    '-map', '0:a:0?',
+    '-c:v', 'libx264',
+    '-pix_fmt', 'yuv420p',
+    '-preset', 'ultrafast',
+    '-crf', '24',
+    '-vf', 'scale=min(1280\\,iw):-2',
+    '-c:a', 'aac',
+    '-b:a', '192k',
+    '-movflags', '+faststart',
+    tmpClipPath,
+  ];
+
+  return new Promise((resolve) => {
+    const child = execFile(ffmpegExe, args, { maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (activePreviewChild === child) {
+        activePreviewChild = null;
+        activePreviewTmpPath = null;
+      }
+
+      if (err) {
+        try { if (fs.existsSync(tmpClipPath)) fs.unlinkSync(tmpClipPath); } catch {}
+        if (err.killed || err.signal === 'SIGKILL') {
+          return resolve({ success: false, cancelled: true });
+        }
+        console.error('getClipPreview error:', stderr || err.message);
+        return resolve({ success: false, error: stderr || err.message });
+      }
+
+      try {
+        if (fs.existsSync(tmpClipPath) && fs.statSync(tmpClipPath).size > 1024) {
+          fs.renameSync(tmpClipPath, outClipPath);
+          return resolve({
+            success: true,
+            path: outClipPath,
+            fileUrl: `file://${outClipPath}`,
+            cached: false,
+          });
+        }
+        try { if (fs.existsSync(tmpClipPath)) fs.unlinkSync(tmpClipPath); } catch {}
+        return resolve({ success: false, error: 'Generated preview is empty' });
+      } catch (fsErr) {
+        return resolve({ success: false, error: fsErr.message });
+      }
+    });
+
+    activePreviewChild = child;
+    activePreviewTmpPath = tmpClipPath;
+  });
 });
 
 // Launch original video in external native player (VLC / MPV) at exact timestamp

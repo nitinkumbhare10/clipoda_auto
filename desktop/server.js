@@ -562,7 +562,7 @@ const server = http.createServer(async (req, res) => {
   // Fast On-Demand Clip Preview API
   if (pathname === '/api/video/clip-preview' && req.method === 'POST') {
     const body = await parseJsonBody(req);
-    const { filePath, startTimeSec, durationSec } = body;
+    const { filePath, startTimeSec, durationSec, isPrefetch = false } = body;
     if (!filePath || !fs.existsSync(filePath)) {
       sendJson(res, 400, { success: false, error: 'File not found' });
       return;
@@ -594,38 +594,72 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    try {
-      await runFfmpeg([
-        '-y',
-        '-ss', String(start),
-        '-t', String(dur),
-        '-i', filePath,
-        '-map', '0:v:0',
-        '-map', '0:a:0?',
-        '-c:v', 'libx264',
-        '-pix_fmt', 'yuv420p',
-        '-preset', 'ultrafast',
-        '-crf', '24',
-        '-vf', 'scale=min(1280\\,iw):-2',
-        '-c:a', 'aac',
-        '-b:a', '192k',
-        '-movflags', '+faststart',
-        outClipPath,
-      ]);
+    if (isPrefetch && global.__activeServerPreviewChild) {
+      sendJson(res, 200, { success: false, skipped: true });
+      return;
+    }
+    if (!isPrefetch && global.__activeServerPreviewChild) {
+      try { global.__activeServerPreviewChild.kill('SIGKILL'); } catch {}
+      global.__activeServerPreviewChild = null;
+      if (global.__activeServerPreviewTmp) {
+        try { if (fs.existsSync(global.__activeServerPreviewTmp)) fs.unlinkSync(global.__activeServerPreviewTmp); } catch {}
+        global.__activeServerPreviewTmp = null;
+      }
+    }
 
-      if (fs.existsSync(outClipPath) && fs.statSync(outClipPath).size > 1024) {
-        sendJson(res, 200, {
-          success: true,
-          path: outClipPath,
-          streamUrl: `/stream?path=${encodeURIComponent(outClipPath)}`,
-          cached: false,
-        });
+    const tmpClipPath = `${outClipPath}.${Date.now()}.tmp.mp4`;
+    const ffmpegExe = getFfmpegPath();
+    const args = [
+      '-y',
+      '-ss', String(start),
+      '-i', filePath,
+      '-t', String(dur),
+      '-map', '0:v:0',
+      '-map', '0:a:0?',
+      '-c:v', 'libx264',
+      '-pix_fmt', 'yuv420p',
+      '-preset', 'ultrafast',
+      '-crf', '24',
+      '-vf', 'scale=min(1280\\,iw):-2',
+      '-c:a', 'aac',
+      '-b:a', '192k',
+      '-movflags', '+faststart',
+      tmpClipPath,
+    ];
+
+    const child = execFile(ffmpegExe, args, { maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (global.__activeServerPreviewChild === child) {
+        global.__activeServerPreviewChild = null;
+        global.__activeServerPreviewTmp = null;
+      }
+      if (err) {
+        try { if (fs.existsSync(tmpClipPath)) fs.unlinkSync(tmpClipPath); } catch {}
+        if (err.killed || err.signal === 'SIGKILL') {
+          sendJson(res, 200, { success: false, cancelled: true });
+          return;
+        }
+        sendJson(res, 500, { success: false, error: stderr || err.message });
         return;
       }
-      sendJson(res, 500, { success: false, error: 'Empty preview clip' });
-    } catch (err) {
-      sendJson(res, 500, { success: false, error: err.message });
-    }
+      try {
+        if (fs.existsSync(tmpClipPath) && fs.statSync(tmpClipPath).size > 1024) {
+          fs.renameSync(tmpClipPath, outClipPath);
+          sendJson(res, 200, {
+            success: true,
+            path: outClipPath,
+            streamUrl: `/stream?path=${encodeURIComponent(outClipPath)}`,
+            cached: false,
+          });
+          return;
+        }
+        try { if (fs.existsSync(tmpClipPath)) fs.unlinkSync(tmpClipPath); } catch {}
+        sendJson(res, 500, { success: false, error: 'Empty preview clip' });
+      } catch (fsErr) {
+        sendJson(res, 500, { success: false, error: fsErr.message });
+      }
+    });
+    global.__activeServerPreviewChild = child;
+    global.__activeServerPreviewTmp = tmpClipPath;
     return;
   }
 

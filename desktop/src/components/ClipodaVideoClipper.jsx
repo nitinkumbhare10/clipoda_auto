@@ -435,28 +435,28 @@ export function ClipodaVideoClipper({
 
     if (window.electronAPI?.getClipPreview) {
       window.electronAPI
-        .getClipPreview(rawPath, startSec, durSec)
+        .getClipPreview(rawPath, startSec, durSec, false)
         .then((res) => {
           if (!isMounted) return;
           setIsLoadingClipPreview(false);
           if (res && res.success && (res.fileUrl || res.path)) {
             const url = res.fileUrl || `file://${res.path}`;
             setClipPreviewUrl(url);
+
+            // Sequential background pre-fetch only after current clip is ready
+            const nextIdx = activeClipIndex + 1;
+            if (movieSlices[nextIdx]) {
+              const nextSlice = movieSlices[nextIdx];
+              window.electronAPI
+                .getClipPreview(rawPath, nextSlice.startSec, nextSlice.durationSec, true)
+                .catch(() => {});
+            }
           }
         })
         .catch((err) => {
           if (isMounted) setIsLoadingClipPreview(false);
           console.warn('Clip preview fetch note:', err);
         });
-
-      // Background pre-fetch next clip
-      const nextIdx = activeClipIndex + 1;
-      if (movieSlices[nextIdx]) {
-        const nextSlice = movieSlices[nextIdx];
-        window.electronAPI
-          .getClipPreview(rawPath, nextSlice.startSec, nextSlice.durationSec)
-          .catch(() => {});
-      }
     } else {
       setIsLoadingClipPreview(false);
     }

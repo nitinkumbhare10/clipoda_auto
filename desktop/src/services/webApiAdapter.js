@@ -282,13 +282,13 @@ export function initWebApiAdapter() {
       }
     },
 
-    getClipPreview: async (filePath, startTimeSec, durationSec) => {
+    getClipPreview: async (filePath, startTimeSec, durationSec, isPrefetch = false) => {
       if (!isLocalEngineAvailable || !filePath) return null;
       try {
         const res = await fetch(`${API_BASE}/api/video/clip-preview`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ filePath, startTimeSec, durationSec }),
+          body: JSON.stringify({ filePath, startTimeSec, durationSec, isPrefetch }),
         });
         const data = await res.json();
         if (data && data.success && data.path) {
