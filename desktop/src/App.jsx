@@ -61,29 +61,34 @@ export default function App() {
   useEffect(() => {
     document.body.setAttribute('data-theme', 'dark');
 
-    // Verify remote password session with admin's GitHub repository
-    AuthService.verifyExistingSession().then((res) => {
-      if (res && res.authenticated) {
-        setIsAuthenticated(true);
-      } else if (res && res.error) {
-        setAuthErrorMessage(res.error);
-        setIsAuthenticated(false);
-      } else {
-        setIsAuthenticated(false);
-      }
-      setIsCheckingAuth(false);
-    });
+    // Verify remote password session on startup, window focus, and every 45s
+    const checkAuth = () => {
+      AuthService.verifyExistingSession().then((res) => {
+        if (res && res.authenticated) {
+          setIsAuthenticated(true);
+        } else {
+          setAuthErrorMessage(res?.error || '');
+          setIsAuthenticated(false);
+        }
+        setIsCheckingAuth(false);
+      });
+    };
+
+    checkAuth();
+    window.addEventListener('focus', checkAuth);
+    const authInterval = setInterval(checkAuth, 45000);
 
     refreshSavedProjects();
 
-    if (window.electronAPI?.onTrimProgress) {
-      const unsubscribe = window.electronAPI.onTrimProgress((data) => {
-        setExportClipsProgress(data);
-      });
-      return () => {
-        if (typeof unsubscribe === 'function') unsubscribe();
-      };
-    }
+    const unsubscribe = window.electronAPI?.onTrimProgress
+      ? window.electronAPI.onTrimProgress((data) => setExportClipsProgress(data))
+      : null;
+
+    return () => {
+      window.removeEventListener('focus', checkAuth);
+      clearInterval(authInterval);
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
   }, []);
 
   const refreshSavedProjects = async () => {

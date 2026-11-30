@@ -5,6 +5,8 @@
  * If the admin changes the password on GitHub, all client sessions are automatically invalidated.
  */
 
+const API_CONFIG_URL =
+  'https://api.github.com/repos/nitinkumbhare10/clipoda-license/contents/license.json';
 const REMOTE_CONFIG_URL =
   'https://raw.githubusercontent.com/nitinkumbhare10/clipoda-license/main/license.json';
 const FALLBACK_CONFIG_URL =
@@ -17,16 +19,21 @@ export const AuthService = {
    * Fetch latest license config from remote GitHub repository
    */
   async fetchRemoteConfig() {
-    const urls = [
-      `${REMOTE_CONFIG_URL}?t=${Date.now()}`,
-      `${FALLBACK_CONFIG_URL}?t=${Date.now()}`,
+    const sources = [
+      {
+        url: `${API_CONFIG_URL}?t=${Date.now()}`,
+        headers: { Accept: 'application/vnd.github.raw+json' },
+      },
+      { url: `${REMOTE_CONFIG_URL}?t=${Date.now()}`, headers: {} },
+      { url: `${FALLBACK_CONFIG_URL}?t=${Date.now()}`, headers: {} },
     ];
 
-    for (const url of urls) {
+    for (const src of sources) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 4000);
-        const res = await fetch(url, {
+        const timeoutId = setTimeout(() => controller.abort(), 15000);
+        const res = await fetch(src.url, {
+          headers: src.headers,
           signal: controller.signal,
           cache: 'no-store',
         });
