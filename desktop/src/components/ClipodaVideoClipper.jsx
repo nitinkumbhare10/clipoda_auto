@@ -32,6 +32,7 @@ import {
   Upload,
   ArrowLeft,
   ExternalLink,
+  Sparkles,
 } from 'lucide-react';
 import { SubtitleParser } from '../services/subtitleParser';
 
@@ -228,6 +229,11 @@ export function ClipodaVideoClipper({
   onExportVideoClips,
   isExporting,
   exportProgress,
+  onStartAutoMatch,
+  isMatching = false,
+  matchProgress = null,
+  onUndo,
+  canUndo = false,
 }) {
   const safeLines = Array.isArray(lines) && lines.length > 0 ? lines : [];
   const currentLine = safeLines[activeLineIndex] || safeLines[0] || {
@@ -1701,7 +1707,7 @@ export function ClipodaVideoClipper({
               </div>
             </div>
 
-            {/* Row 3: Action Buttons (Auto-Trim, Undo, Shortcuts, New) */}
+            {/* Row 3: Auto-Match, Undo, Shortcuts, New */}
             <div
               style={{
                 display: 'flex',
@@ -1712,7 +1718,37 @@ export function ClipodaVideoClipper({
                 paddingTop: '8px',
               }}
             >
+              {onStartAutoMatch && (
+                <button
+                  type="button"
+                  className="action-pill-btn"
+                  style={{
+                    color: '#d8b4fe',
+                    borderColor: 'rgba(168, 85, 247, 0.55)',
+                    background: 'rgba(168, 85, 247, 0.14)',
+                    fontWeight: '700',
+                  }}
+                  disabled={isMatching}
+                  onClick={onStartAutoMatch}
+                  title="Whisper + TwelveLabs: auto-lock dialogue clips (≥85%), review 65–84%"
+                >
+                  {isMatching ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
+                  <span>{isMatching ? 'Matching...' : 'Auto-Match'}</span>
+                </button>
+              )}
 
+              {onUndo && (
+                <button
+                  type="button"
+                  className="action-pill-btn"
+                  disabled={!canUndo}
+                  onClick={onUndo}
+                  title="Undo last change (Ctrl+Z)"
+                >
+                  <RotateCcw size={13} />
+                  <span>Undo</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1754,6 +1790,50 @@ export function ClipodaVideoClipper({
                 <span>Open in VLC</span>
               </button>
             </div>
+
+            {/* Inline Auto-Match Progress */}
+            {isMatching && (
+              <div
+                style={{
+                  padding: '10px 14px',
+                  background: 'rgba(168, 85, 247, 0.08)',
+                  border: '1px solid rgba(168, 85, 247, 0.45)',
+                  borderRadius: 10,
+                  marginTop: '4px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Sparkles size={15} color="#c084fc" />
+                    <span style={{ fontSize: 12.5, fontWeight: 700, color: '#f0f6fc' }}>
+                      {matchProgress?.message || 'Auto-matching dialogue clips...'}
+                    </span>
+                  </div>
+                  <span style={{ fontSize: 12, fontWeight: 800, color: '#c084fc' }}>
+                    {matchProgress?.percent || 0}%
+                  </span>
+                </div>
+                <div
+                  style={{
+                    width: '100%',
+                    height: 6,
+                    background: 'rgba(0, 0, 0, 0.5)',
+                    borderRadius: 3,
+                    overflow: 'hidden',
+                    marginTop: 8,
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${matchProgress?.percent || 0}%`,
+                      height: '100%',
+                      background: 'linear-gradient(90deg, #a855f7, #00e5ff)',
+                      transition: 'width 0.25s ease',
+                    }}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Inline Real-time Export Progress */}
             {isExporting && (

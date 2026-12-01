@@ -1,6 +1,7 @@
 {
   "name": "clipoda",
-  "productName": "Clipoda",
+  "productName": "Auto Clipoda",
+  "desktopName": "clipoda",
   "version": "1.0.0",
   "description": "Video + Subtitle Frame Capture Desktop Software",
   "author": "Clipoda Team",
@@ -28,7 +29,7 @@
   },
   "build": {
     "appId": "com.clipoda.desktop",
-    "productName": "Clipoda",
+    "productName": "Auto Clipoda",
     "directories": {
       "output": "dist-electron"
     },
@@ -61,5 +62,10 @@
       ],
       "category": "AudioVideo"
     }
+  },
+  "allowScripts": {
+    "electron@33.2.1": true,
+    "electron-winstaller@5.4.0": true,
+    "esbuild@0.25.12": true
   }
 }

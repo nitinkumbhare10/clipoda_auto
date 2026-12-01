@@ -8,9 +8,25 @@ import { SubtitleLinesList } from './components/SubtitleLinesList';
 import { VideoFrameExtractor } from './services/frameExtractor';
 import { SubtitleParser } from './services/subtitleParser';
 import { DesktopProjectStorageService } from './services/projectStorage';
+import { AutoMatchEngine } from './services/autoMatchEngine';
 import { AuthService } from './services/authService';
 import { LockScreenModal } from './components/LockScreenModal';
-import { FolderOpen, Play, Trash2, CheckCircle2, Bookmark, Film, Sparkles, Scissors, Loader2 } from 'lucide-react';
+import { AutoMatchChoiceModal } from './components/AutoMatchChoiceModal';
+import { AutoMatchSettingsModal } from './components/AutoMatchSettingsModal';
+import { SemanticReviewModal } from './components/SemanticReviewModal';
+import {
+  FolderOpen,
+  Play,
+  Trash2,
+  CheckCircle2,
+  Bookmark,
+  Film,
+  Sparkles,
+  Scissors,
+  Loader2,
+  Undo2,
+  X,
+} from 'lucide-react';
 
 export default function App() {
   const theme = 'dark';
@@ -48,6 +64,18 @@ export default function App() {
   const [project, setProject] = useState(null);
   const [activeLineIndex, setActiveLineIndex] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Undo history (auto-match batches and manual locks are fully reversible)
+  const [undoStack, setUndoStack] = useState([]);
+
+  // Semantic Auto-Match state
+  const [isMatching, setIsMatching] = useState(false);
+  const [matchProgress, setMatchProgress] = useState(null);
+  const [choiceModalVisible, setChoiceModalVisible] = useState(false);
+  const [settingsModalVisible, setSettingsModalVisible] = useState(false);
+  const [reviewModalVisible, setReviewModalVisible] = useState(false);
+  const [semanticSuggestions, setSemanticSuggestions] = useState([]);
+  const [autoMatchSummary, setAutoMatchSummary] = useState(null);
 
   // Saved projects list
   const [savedProjects, setSavedProjects] = useState([]);
@@ -98,6 +126,33 @@ export default function App() {
     } catch (err) {
       console.warn('Failed to load saved projects:', err);
     }
+  };
+
+  const persistProject = (updatedProject) => {
+    DesktopProjectStorageService.saveProject(updatedProject)
+      .then(() => refreshSavedProjects())
+      .catch((err) => console.warn('Auto-save error:', err));
+  };
+
+  /** Single write path for project changes: snapshot for Undo + auto-save. */
+  const commitProjectUpdate = (updater, recordUndo = true) => {
+    if (!project) return null;
+    if (recordUndo) {
+      setUndoStack((prev) => [...prev.slice(-9), project]);
+    }
+    const updated = typeof updater === 'function' ? updater(project) : updater;
+    setProject(updated);
+    persistProject(updated);
+    return updated;
+  };
+
+  const handleUndo = () => {
+    if (!undoStack.length) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    setProject(previous);
+    persistProject(previous);
+    setAutoMatchSummary({ message: 'Last change undone.', tone: 'info' });
   };
 
   const handleSelectVideo = async (fileOrObj) => {
@@ -191,6 +246,7 @@ export default function App() {
         }
       );
       newProj.type = 'screenshots';
+      newProj.videoFile = activeVideoFile;
       newProj.subtitleFileName = subtitleFileName;
       setProject(newProj);
       setActiveLineIndex(0);
@@ -423,22 +479,13 @@ export default function App() {
 
   const handleBindClipToLine = (lineIndex, boundClip) => {
     if (!project) return;
-    const updatedLines = [...project.lines];
-    if (updatedLines[lineIndex]) {
-      updatedLines[lineIndex] = {
-        ...updatedLines[lineIndex],
-        boundClip,
-      };
-    }
-    const updatedProj = {
-      ...project,
-      lines: updatedLines,
-    };
-    setProject(updatedProj);
-
-    DesktopProjectStorageService.saveProject(updatedProj)
-      .then(() => refreshSavedProjects())
-      .catch((err) => console.warn('Auto-save error:', err));
+    commitProjectUpdate((prev) => {
+      const updatedLines = [...prev.lines];
+      if (updatedLines[lineIndex]) {
+        updatedLines[lineIndex] = { ...updatedLines[lineIndex], boundClip };
+      }
+      return { ...prev, lines: updatedLines };
+    });
   };
 
 
@@ -452,7 +499,7 @@ export default function App() {
     }
 
     if (!window.electronAPI?.selectFolderDialog) {
-      alert('Video export requires the Clipoda desktop app with FFmpeg.');
+      alert('Video export requires the Auto Clipoda desktop app with FFmpeg.');
       return;
     }
 
@@ -528,24 +575,111 @@ export default function App() {
 
   const handleBindFrameToLine = (lineIndex, frame) => {
     if (!project) return;
-    const updatedLines = [...project.lines];
-    if (updatedLines[lineIndex]) {
-      updatedLines[lineIndex] = {
-        ...updatedLines[lineIndex],
-        boundFrame: frame,
-      };
-    }
-    const updatedProj = {
-      ...project,
-      lines: updatedLines,
-    };
-    setProject(updatedProj);
-
-    // Auto-save changes locally
-    DesktopProjectStorageService.saveProject(updatedProj)
-      .then(() => refreshSavedProjects())
-      .catch((err) => console.warn('Auto-save error:', err));
+    commitProjectUpdate((prev) => {
+      const updatedLines = [...prev.lines];
+      if (updatedLines[lineIndex]) {
+        updatedLines[lineIndex] = { ...updatedLines[lineIndex], boundFrame: frame };
+      }
+      return { ...prev, lines: updatedLines };
+    });
   };
+
+  // ------------------------------------------------------------------ Auto-Match
+  const handleStartAutoMatch = () => {
+    if (!project || !project.lines?.length) {
+      alert('Please load a video and script first.');
+      return;
+    }
+    setChoiceModalVisible(true);
+  };
+
+  const handleRunAutoMatch = async (engineChoice) => {
+    if (!project) return;
+    setChoiceModalVisible(false);
+    setAutoMatchSummary(null);
+    setIsMatching(true);
+    setMatchProgress({ stage: 'starting', percent: 2, message: 'Starting Auto-Match...' });
+
+    try {
+      const result = await AutoMatchEngine.runAutoMatch({
+        project,
+        videoFile,
+        engine: engineChoice,
+        onProgress: (progress) => setMatchProgress(progress),
+      });
+
+      // PRD step 4: >=85% locks immediately. 65-84% goes to the review modal,
+      // <65% is left unbound for manual editing.
+      const updatedLines = result.alignedLines.map((line) => ({ ...line }));
+      result.suggestions.forEach((suggestion) => {
+        if (!suggestion.accepted || suggestion.confidenceLevel !== 'high') return;
+        const target = updatedLines[suggestion.lineIndex];
+        if (!target) return;
+        if (suggestion.suggestedClip) target.boundClip = suggestion.suggestedClip;
+        if (suggestion.suggestedFrame) target.boundFrame = suggestion.suggestedFrame;
+      });
+
+      const timingChanged = result.alignedLines.some((line, idx) => {
+        const original = project.lines[idx];
+        return original && (original.startTimeMs !== line.startTimeMs || original.endTimeMs !== line.endTimeMs);
+      });
+      if (timingChanged || result.suggestions.length > 0) {
+        commitProjectUpdate((prev) => ({ ...prev, lines: updatedLines }));
+      }
+
+      const reviewItems = result.suggestions
+        .filter((suggestion) => suggestion.confidenceLevel === 'medium')
+        .map((suggestion) => ({ ...suggestion, accepted: false }));
+      setSemanticSuggestions(reviewItems);
+      if (reviewItems.length > 0) setReviewModalVisible(true);
+
+      const parts = [
+        `${result.stats.locked} auto-locked (≥85%)`,
+        `${result.stats.review} for review (65–84%)`,
+        `${result.stats.unbound} left unbound (<65%)`,
+      ];
+      if (result.skippedCount) parts.push(`${result.skippedCount} already-locked lines skipped`);
+      if (result.warnings.length) parts.push(result.warnings[0]);
+      setAutoMatchSummary({ message: parts.join(' • '), tone: 'success' });
+    } catch (err) {
+      console.error('AutoMatch error:', err);
+      alert(`Auto-Match failed: ${err.message || 'Unknown error'}`);
+    } finally {
+      setIsMatching(false);
+      setMatchProgress(null);
+    }
+  };
+
+  const handleApplySemanticMatches = (accepted) => {
+    if (!project || !accepted.length) return;
+    commitProjectUpdate((prev) => {
+      const updatedLines = [...prev.lines];
+      accepted.forEach((item) => {
+        const target = updatedLines[item.lineIndex];
+        if (!target) return;
+        if (item.suggestedClip) target.boundClip = item.suggestedClip;
+        if (item.suggestedFrame) target.boundFrame = item.suggestedFrame;
+      });
+      return { ...prev, lines: updatedLines };
+    });
+    setAutoMatchSummary({
+      message: `✓ ${accepted.length} reviewed match${accepted.length > 1 ? 'es' : ''} locked and saved. Undo is available.`,
+      tone: 'success',
+    });
+  };
+
+  useEffect(() => {
+    const handleUndoShortcut = (event) => {
+      const tag = event.target?.tagName;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        handleUndo();
+      }
+    };
+    window.addEventListener('keydown', handleUndoShortcut);
+    return () => window.removeEventListener('keydown', handleUndoShortcut);
+  }, [undoStack, project]);
 
   const handleSaveCurrentProject = async () => {
     if (!project) return;
@@ -816,6 +950,11 @@ export default function App() {
             onExportVideoClips={handleExportVideoClips}
             isExporting={isExportingClips}
             exportProgress={exportClipsProgress}
+            onStartAutoMatch={handleStartAutoMatch}
+            isMatching={isMatching}
+            matchProgress={matchProgress}
+            onUndo={handleUndo}
+            canUndo={undoStack.length > 0}
           />
         ) : project ? (
           <>
@@ -829,6 +968,11 @@ export default function App() {
               aspectRatio={project.aspectRatio}
               onResetProject={handleResetProject}
               onSaveProject={handleSaveCurrentProject}
+              onStartAutoMatch={handleStartAutoMatch}
+              isMatching={isMatching}
+              matchProgress={matchProgress}
+              onUndo={handleUndo}
+              canUndo={undoStack.length > 0}
             />
 
             <SubtitleLinesList
@@ -1091,6 +1235,118 @@ export default function App() {
           setProject(null);
         }}
       />
+
+      {/* Auto-Match flow: engine choice → settings → review */}
+      <AutoMatchChoiceModal
+        isOpen={choiceModalVisible}
+        onClose={() => setChoiceModalVisible(false)}
+        onSelectTwelveLabs={() => handleRunAutoMatch('ai')}
+        onSelectOffline={() => handleRunAutoMatch('offline')}
+        onOpenSettings={() => {
+          setChoiceModalVisible(false);
+          setSettingsModalVisible(true);
+        }}
+      />
+
+      <AutoMatchSettingsModal
+        isOpen={settingsModalVisible}
+        onClose={() => setSettingsModalVisible(false)}
+        onSaveSuccess={() => setChoiceModalVisible(true)}
+      />
+
+      <SemanticReviewModal
+        isOpen={reviewModalVisible}
+        onClose={() => setReviewModalVisible(false)}
+        suggestions={semanticSuggestions}
+        onApplyMatches={handleApplySemanticMatches}
+        videoFilePath={
+          project?.videoFile?.originalPath ||
+          project?.videoFile?.filePath ||
+          project?.videoFile?.path ||
+          videoFile?.filePath ||
+          ''
+        }
+      />
+
+      {isMatching && (
+        <div className="fullscreen-modal-overlay" style={{ zIndex: 1300 }}>
+          <div
+            className="paste-modal-content"
+            style={{
+              maxWidth: '460px',
+              width: '92%',
+              background: '#0d1117',
+              border: '1px solid rgba(0, 229, 255, 0.45)',
+              borderRadius: '14px',
+              padding: '26px',
+              textAlign: 'center',
+            }}
+          >
+            <Sparkles size={38} color="#00e5ff" className="spin" style={{ marginBottom: 12 }} />
+            <h3 style={{ fontSize: 17, fontWeight: 800, color: '#f0f6fc', margin: '0 0 8px' }}>
+              Auto-Match in Progress ({matchProgress?.percent || 0}%)
+            </h3>
+            <div
+              style={{
+                height: 9,
+                background: '#161b22',
+                borderRadius: 5,
+                overflow: 'hidden',
+                border: '1px solid #30363d',
+                margin: '14px 0 10px',
+              }}
+            >
+              <div
+                style={{
+                  height: '100%',
+                  width: `${matchProgress?.percent || 0}%`,
+                  background: 'linear-gradient(90deg, #00e5ff, #a855f7)',
+                  transition: 'width 0.25s ease',
+                }}
+              />
+            </div>
+            <p style={{ fontSize: 13, color: '#c9d1d9', margin: 0, lineHeight: 1.5 }}>
+              {matchProgress?.message || 'Analyzing script and video scenes...'}
+            </p>
+            <p style={{ fontSize: 11.5, color: '#64748b', margin: '10px 0 0' }}>
+              Cloud transcription and indexing are offloaded so your i3 stays responsive.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {autoMatchSummary && !isMatching && (
+        <div
+          style={{
+            position: 'fixed',
+            right: 18,
+            bottom: 18,
+            zIndex: 1400,
+            maxWidth: 'min(520px, calc(100vw - 36px))',
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: 10,
+            padding: '12px 14px',
+            background: '#0d1117',
+            border: `1px solid ${autoMatchSummary.tone === 'success' ? 'rgba(16,185,129,.55)' : 'rgba(56,189,248,.45)'}`,
+            borderRadius: 10,
+            boxShadow: '0 14px 36px rgba(0,0,0,.65)',
+            color: '#c9d1d9',
+            fontSize: 12.5,
+            lineHeight: 1.5,
+          }}
+        >
+          <CheckCircle2 size={16} color={autoMatchSummary.tone === 'success' ? '#10b981' : '#38bdf8'} />
+          <span>{autoMatchSummary.message}</span>
+          <button
+            type="button"
+            onClick={() => setAutoMatchSummary(null)}
+            style={{ background: 'transparent', border: 'none', color: '#8b949e', cursor: 'pointer', padding: 0 }}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

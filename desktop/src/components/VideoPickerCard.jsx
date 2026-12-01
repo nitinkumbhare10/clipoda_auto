@@ -210,20 +210,6 @@ export function VideoPickerCard({
       <div className="mode-switcher-container">
         <button
           type="button"
-          className={`mode-switcher-tab ${appMode === 'screenshots' ? 'tab-active' : ''}`}
-          onClick={() => onChangeAppMode && onChangeAppMode('screenshots')}
-        >
-          <div className="tab-icon-box">
-            <ImageIcon size={18} />
-          </div>
-          <div className="tab-text-box">
-            <span className="tab-title">1. Screenshots Mode</span>
-            <span className="tab-desc">Extract frames & lock photos</span>
-          </div>
-        </button>
-
-        <button
-          type="button"
           className={`mode-switcher-tab ${appMode === 'video_clips' ? 'tab-active' : ''}`}
           onClick={() => onChangeAppMode && onChangeAppMode('video_clips')}
         >
@@ -231,8 +217,22 @@ export function VideoPickerCard({
             <Scissors size={18} />
           </div>
           <div className="tab-text-box">
-            <span className="tab-title">2. Movie Video Clipper</span>
+            <span className="tab-title">Video Mode</span>
             <span className="tab-desc">Cut & trim video clips directly</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          className={`mode-switcher-tab ${appMode === 'screenshots' ? 'tab-active' : ''}`}
+          onClick={() => onChangeAppMode && onChangeAppMode('screenshots')}
+        >
+          <div className="tab-icon-box">
+            <ImageIcon size={18} />
+          </div>
+          <div className="tab-text-box">
+            <span className="tab-title">Screenshot Mode</span>
+            <span className="tab-desc">Extract frames & lock photos</span>
           </div>
         </button>
       </div>
@@ -265,7 +265,9 @@ export function VideoPickerCard({
             {subtitleFileName ||
               (subtitleContent
                 ? 'Subtitles / Script Loaded'
-                : 'Select or Drop Subtitles (.srt, .vtt, .txt)')}
+                : appMode === 'video_clips'
+                  ? 'Select or Drop Subtitles / Script (.srt, .vtt, .txt) (Optional)'
+                  : 'Select or Drop Subtitles (.srt, .vtt, .txt)')}
           </span>
           {subtitleContent && <CheckCircle2 size={18} className="check-icon" />}
         </div>
@@ -457,17 +459,6 @@ export function VideoPickerCard({
             </div>
           </div>
 
-          {/* Video Clipper Info */}
-          <div className="clipper-info-box">
-            <div className="clipper-info-header">
-              <Film size={16} color="#c084fc" />
-              <span>Auto-Segmented Movie Video Clipper ({segmentDuration}s clips)</span>
-            </div>
-            <p className="clipper-info-text">
-              Puri movie ko automatically <b>{segmentDuration} seconds</b> ke equal clips me divide kiya jayega. Aap kisi bhi clip ko line ke liye select kar sakte hain, usme se exact seconds sub-trim kar sakte hain, aur 2 ya zyada clips ko merge bhi kar sakte hain!
-            </p>
-          </div>
-
           {/* Action Button: Open Video Clipper */}
           <button
             type="button"
@@ -476,7 +467,11 @@ export function VideoPickerCard({
             onClick={() => onStartVideoClipper(segmentDuration)}
           >
             <Scissors size={18} />
-            <span>Open Movie Video Clipper ({segmentDuration}s Slices)</span>
+            <span>
+              {subtitleContent
+                ? 'Start with Script + Movie'
+                : `Open Movie Video Clipper (${segmentDuration}s Slices)`}
+            </span>
           </button>
         </>
       )}

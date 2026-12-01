@@ -92,7 +92,7 @@ export function LockScreenModal({ onAuthenticated, initialError }) {
         </div>
 
         <h2 style={{ fontSize: '24px', fontWeight: '800', margin: '0 0 8px 0', letterSpacing: '-0.5px' }}>
-          Clipoda Pro
+          Auto Clipoda Pro
         </h2>
         <p style={{ fontSize: '13px', color: '#94a3b8', margin: '0 0 28px 0', lineHeight: '1.5' }}>
           Please enter your master password to unlock and access the software.
@@ -235,7 +235,7 @@ export function LockScreenModal({ onAuthenticated, initialError }) {
             ) : (
               <>
                 <Lock size={16} />
-                <span>Unlock Clipoda</span>
+                <span>Unlock Auto Clipoda</span>
               </>
             )}
           </button>
@@ -243,7 +243,7 @@ export function LockScreenModal({ onAuthenticated, initialError }) {
 
         {/* Footer */}
         <div style={{ marginTop: '24px', paddingTop: '18px', borderTop: '1px solid rgba(51, 65, 85, 0.5)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: '#64748b' }}>
-          <span>Clipoda Pro v1.0</span>
+          <span>Auto Clipoda Pro v1.0</span>
           <span>Remote License Active</span>
         </div>
       </div>

@@ -15,9 +15,15 @@ export class TwelveLabsService {
    */
   static getApiKey() {
     try {
-      return localStorage.getItem(STORAGE_KEY_API_KEY) || '';
+      const fileKey =
+        typeof window !== 'undefined' && window.aiKeys
+          ? window.aiKeys.twelveLabsApiKey || ''
+          : '';
+      return localStorage.getItem(STORAGE_KEY_API_KEY) || fileKey;
     } catch {
-      return '';
+      return typeof window !== 'undefined' && window.aiKeys
+        ? window.aiKeys.twelveLabsApiKey || ''
+        : '';
     }
   }
 
@@ -260,8 +266,14 @@ export class TwelveLabsService {
     const formData = new FormData();
     formData.append('index_id', indexId);
     formData.append('query_text', cleanQuery);
+    // Dialogue lines match spoken words as well as the visuals around them.
     formData.append('search_options', 'visual');
     formData.append('search_options', 'audio');
+    formData.append('search_options', 'transcription');
+    formData.append('transcription_options', 'semantic');
+    formData.append('transcription_options', 'lexical');
+    formData.append('operator', 'or');
+    formData.append('page_limit', '10');
 
     const res = await fetch(`${API_BASE_URL}/search`, {
       method: 'POST',
@@ -273,12 +285,40 @@ export class TwelveLabsService {
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
+      if (res.status === 429) {
+        // Rate limited: wait briefly and let the caller fall back to timing.
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      }
       console.warn('Twelve Labs search line warning:', errData.message);
       return [];
     }
 
     const result = await res.json();
-    return result.data || [];
+    const hits = result.data || [];
+
+    // v1.3 returns `rank`, not a numeric score. Derive a stable semantic score
+    // from rank + transcript overlap so confidence thresholds remain meaningful.
+    const queryWords = new Set(
+      cleanQuery.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length > 1)
+    );
+
+    return hits.map((clip, idx) => {
+      const rank = Number(clip.rank) || idx + 1;
+      let score = Math.max(40, Math.min(98, 98 - (rank - 1) * 6));
+
+      const transcript = String(clip.transcription || '');
+      if (queryWords.size && transcript) {
+        const words = transcript.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/);
+        let shared = 0;
+        words.forEach((word) => {
+          if (queryWords.has(word)) shared++;
+        });
+        const overlap = Math.min(1, shared / Math.max(1, queryWords.size));
+        score = Math.round(score * 0.7 + overlap * 100 * 0.3);
+      }
+
+      return { ...clip, score: Math.max(30, Math.min(99, score)) };
+    });
   }
 
 

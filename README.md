@@ -1,4 +1,4 @@
-# Clipoda 🎬
+# Auto Clipoda 🎬
 
 > Extract video screenshots accurately synced to SRT / WebVTT subtitle timestamps with customizable frames-per-second and interactive horizontal swipe review.
 

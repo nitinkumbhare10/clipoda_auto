@@ -10,6 +10,7 @@ import {
   Cpu,
 } from 'lucide-react';
 import { TwelveLabsService } from '../services/twelveLabsService';
+import { WhisperService } from '../services/whisperService';
 
 export function AutoMatchChoiceModal({
   isOpen,
@@ -21,6 +22,8 @@ export function AutoMatchChoiceModal({
   if (!isOpen) return null;
 
   const hasApiKey = TwelveLabsService.hasApiKey();
+  const hasWhisperKey = WhisperService.hasApiKey();
+  const keysReady = hasApiKey && hasWhisperKey;
 
   return (
     <div className="fullscreen-modal-overlay" onClick={onClose} style={{ zIndex: 1100 }}>
@@ -68,7 +71,7 @@ export function AutoMatchChoiceModal({
                 Choose Auto-Match Engine
               </h2>
               <span style={{ fontSize: '12px', color: '#8b949e' }}>
-                Select how Clipoda should find screenshots for your dialogue
+                Whisper timing + semantic matching for screenshots and video clips
               </span>
             </div>
           </div>
@@ -141,7 +144,7 @@ export function AutoMatchChoiceModal({
               </span>
             </div>
 
-            {hasApiKey ? (
+            {keysReady ? (
               <span
                 style={{
                   fontSize: '11px',
@@ -152,7 +155,7 @@ export function AutoMatchChoiceModal({
                   fontWeight: '600',
                 }}
               >
-                <CheckCircle2 size={12} /> Key Ready
+                <CheckCircle2 size={12} /> Both Keys Ready
               </span>
             ) : (
               <span
@@ -165,7 +168,7 @@ export function AutoMatchChoiceModal({
                   fontWeight: '600',
                 }}
               >
-                <Key size={12} /> Setup Key (Free)
+                <Key size={12} /> {hasApiKey ? 'Add Whisper Key' : 'Setup Keys'}
               </span>
             )}
           </div>
@@ -182,13 +185,19 @@ export function AutoMatchChoiceModal({
             }}
           >
             <Cpu size={16} color="#a855f7" />
-            Twelve Labs Multimodal Video AI (Marengo 2.6)
+            Whisper + TwelveLabs AI Auto-Match
           </h3>
 
           <p style={{ fontSize: '12px', color: '#8b949e', margin: '0 0 10px 0', lineHeight: 1.45 }}>
-            Understands deep visual actions, character expressions, gestures, and dialogue context
-            for pinpoint frame matching.
+            Whisper aligns your script to dialogue timestamps; TwelveLabs finds the matching scenes.
+            Confidence ≥85% locks automatically, 65–84% goes to review.
           </p>
+
+          <div style={{ fontSize: '11px', color: hasWhisperKey ? '#3fb950' : '#e3b341', marginBottom: '8px' }}>
+            {hasWhisperKey ? '✓ Whisper key ready' : '⚠ Whisper key missing (timing fallback will be used)'}
+            {'  •  '}
+            {hasApiKey ? '✓ TwelveLabs key ready' : '⚠ TwelveLabs key missing'}
+          </div>
 
           <div
             style={{
@@ -200,7 +209,7 @@ export function AutoMatchChoiceModal({
               fontWeight: '600',
             }}
           >
-            <span>{hasApiKey ? 'Start Twelve Labs Matching' : 'Configure API Key & Start'}</span>
+            <span>{hasApiKey ? 'Start AI Auto-Match' : 'Configure API Keys & Start'}</span>
             <ChevronRight size={14} />
           </div>
         </div>

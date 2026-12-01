@@ -1,7 +1,7 @@
-import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import React, { useState } from 'react';
 import {
+  Image,
   Platform,
   SafeAreaView,
   StatusBar as RNStatusBar,
@@ -85,12 +85,14 @@ export default function App() {
           ]}
         >
           <View style={styles.headerLeft}>
-            <View style={[styles.logoBadge, { backgroundColor: colors.cyan + '20' }]}>
-              <Ionicons name="film-outline" size={20} color={colors.cyan} />
-            </View>
+            <Image
+              source={require('./assets/icon.png')}
+              style={styles.logoBadge}
+              resizeMode="contain"
+            />
             <View>
               <View style={styles.titleRow}>
-                <Text style={[styles.appTitle, { color: colors.text }]}>Clipoda</Text>
+                <Text style={[styles.appTitle, { color: colors.text }]}>Auto Clipoda</Text>
                 <View style={[styles.versionBadge, { backgroundColor: colors.cyan + '18' }]}>
                   <Text style={[styles.versionText, { color: colors.cyan }]}>v1.0</Text>
                 </View>

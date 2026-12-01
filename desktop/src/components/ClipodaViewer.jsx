@@ -27,6 +27,11 @@ export function ClipodaViewer({
   videoName,
   onResetProject,
   onSaveProject,
+  onStartAutoMatch,
+  isMatching = false,
+  matchProgress = null,
+  onUndo,
+  canUndo = false,
   aspectRatio = 16 / 9,
 }) {
   const currentLine = lines[activeLineIndex] || lines[0];
@@ -166,6 +171,38 @@ export function ClipodaViewer({
           </div>
 
           <div className="dialogue-header-actions">
+            {onStartAutoMatch && (
+              <button
+                type="button"
+                className="action-pill-btn"
+                style={{
+                  color: '#d8b4fe',
+                  borderColor: 'rgba(168, 85, 247, 0.5)',
+                  background: 'rgba(168, 85, 247, 0.12)',
+                  fontWeight: '700',
+                }}
+                disabled={isMatching}
+                onClick={onStartAutoMatch}
+                title="Whisper + TwelveLabs auto-match: lock ≥85%, review 65–84%"
+              >
+                <Sparkles size={13} />
+                <span>{isMatching ? 'Matching...' : 'Auto-Match'}</span>
+              </button>
+            )}
+
+            {onUndo && (
+              <button
+                type="button"
+                className="action-pill-btn"
+                disabled={!canUndo}
+                onClick={onUndo}
+                title="Undo last change (Ctrl+Z)"
+              >
+                <RefreshCw size={13} />
+                <span>Undo</span>
+              </button>
+            )}
+
             <button
               type="button"
               className={`action-save-btn ${isAllLocked ? 'btn-save-green' : 'btn-save-red'}`}

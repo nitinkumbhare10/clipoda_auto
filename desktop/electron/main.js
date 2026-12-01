@@ -4,6 +4,37 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 
+// AI keys live in a small JSON file in userData. Renderer localStorage on
+// file:// URLs can be flushed late by Electron, which loses keys on restart.
+const AI_KEYS_FILE = path.join(app.getPath('userData'), 'ai-keys.json');
+
+function readAiKeys() {
+  try {
+    if (fs.existsSync(AI_KEYS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(AI_KEYS_FILE, 'utf8'));
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    }
+  } catch (err) {
+    console.warn('Could not read AI keys file:', err.message);
+  }
+  return {};
+}
+
+ipcMain.on('ai:getKeys', (event) => {
+  event.returnValue = readAiKeys();
+});
+
+ipcMain.handle('ai:saveKeys', async (event, keys) => {
+  try {
+    const merged = { ...readAiKeys(), ...(keys || {}) };
+    fs.mkdirSync(path.dirname(AI_KEYS_FILE), { recursive: true });
+    fs.writeFileSync(AI_KEYS_FILE, JSON.stringify(merged, null, 2), { mode: 0o600 });
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
 
 // Enable GPU hardware video decoding and native HEVC platform decoding in Chromium
 app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport');
@@ -28,7 +59,7 @@ function createWindow() {
       contextIsolation: true,
       webSecurity: false, // Allows loading local video file:// URLs seamlessly
     },
-    title: 'Clipoda - Video Subtitle Screenshot Tool',
+    title: 'Auto Clipoda - Video Subtitle Screenshot Tool',
     autoHideMenuBar: true,
   });
 
@@ -230,6 +261,85 @@ ipcMain.handle('video:extractSubtitles', async (event, filePath) => {
       }
     );
   });
+});
+
+// Extract compressed mono audio chunks for cloud Whisper transcription.
+// 10-minute MP3 chunks at 24 kbps stay far below every provider's 25 MB upload limit.
+ipcMain.handle('audio:extractForTranscription', async (event, { filePath, chunkSeconds = 600 }) => {
+  if (!filePath || !fs.existsSync(filePath)) {
+    return { success: false, error: 'Video file does not exist on disk.' };
+  }
+
+  const ffprobeExe = getFfprobePath();
+  const ffmpegExe = getFfmpegPath();
+  const chunk = Math.max(60, Math.min(900, parseInt(chunkSeconds, 10) || 600));
+
+  const duration = await new Promise((resolve) => {
+    execFile(
+      ffprobeExe,
+      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', filePath],
+      { maxBuffer: 1024 * 1024 },
+      (err, stdout) => resolve(err ? 0 : parseFloat(stdout) || 0)
+    );
+  });
+
+  if (!duration || duration <= 0) {
+    return { success: false, error: 'Could not determine video duration (no readable audio/video stream).' };
+  }
+
+  const cacheDir = path.join(app.getPath('temp'), `clipoda_audio_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+  try {
+    fs.mkdirSync(cacheDir, { recursive: true });
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+
+  const totalChunks = Math.max(1, Math.ceil(duration / chunk));
+  const files = [];
+
+  try {
+    for (let i = 0; i < totalChunks; i++) {
+      const startSec = i * chunk;
+      const durSec = Math.min(chunk, duration - startSec);
+      const fileName = `part_${String(i + 1).padStart(3, '0')}.mp3`;
+      const outPath = path.join(cacheDir, fileName);
+
+      await runFfmpeg([
+        '-y',
+        '-ss', String(startSec),
+        '-i', filePath,
+        '-t', String(durSec),
+        '-vn',
+        '-ac', '1',
+        '-ar', '16000',
+        '-c:a', 'libmp3lame',
+        '-b:a', '24k',
+        outPath,
+      ]);
+
+      const size = fs.statSync(outPath).size;
+      files.push({
+        path: outPath,
+        name: fileName,
+        startSec,
+        durationSec: durSec,
+        size,
+        base64: fs.readFileSync(outPath).toString('base64'),
+      });
+
+      event.sender.send('audio:extractProgress', {
+        current: i + 1,
+        total: totalChunks,
+        percent: Math.round(((i + 1) / totalChunks) * 100),
+      });
+    }
+  } catch (err) {
+    // Clean up partial output on failure
+    try { fs.rmSync(cacheDir, { recursive: true, force: true }); } catch {}
+    return { success: false, error: err.message || 'Audio extraction failed.' };
+  }
+
+  return { success: true, files, totalDurationSec: duration };
 });
 
 // Ensure video is in a browser-friendly MP4 container with faststart (moov atom at beginning)

@@ -77,7 +77,7 @@ export const AuthService = {
         this.saveSession(trimmed, remote.password.trim());
         return {
           success: true,
-          message: remote.message || 'Access Granted! Welcome to Clipoda Pro.',
+          message: remote.message || 'Access Granted! Welcome to Auto Clipoda Pro.',
         };
       } else {
         return {

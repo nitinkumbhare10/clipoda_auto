@@ -1,4 +1,4 @@
-# Clipoda Desktop (Windows .exe)
+# Auto Clipoda Desktop (Windows .exe)
 
 Clipoda is a high-precision video subtitle frame capture desktop application built with **React 18**, **Vite**, and **Electron**.
 

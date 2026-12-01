@@ -31,7 +31,7 @@ export class NotificationProgressManager {
     if (Platform.OS === 'android' && !this.channelReady) {
       try {
         await Notifications.setNotificationChannelAsync('clipoda_silent_progress', {
-          name: 'Clipoda Extraction Progress',
+          name: 'Auto Clipoda Extraction Progress',
           importance: Notifications.AndroidImportance.LOW,
           vibrationPattern: null,
           enableVibrate: false,
@@ -62,7 +62,7 @@ export class NotificationProgressManager {
       await Notifications.scheduleNotificationAsync({
         identifier: 'clipoda_ongoing_progress',
         content: {
-          title: 'Clipoda Extraction Progress',
+          title: 'Auto Clipoda Extraction Progress',
           body: `${milestone}% completed • Shot ${currentShot} of ${totalShots}`,
           priority: Notifications.AndroidNotificationPriority.LOW,
           sticky: true,
@@ -82,7 +82,7 @@ export class NotificationProgressManager {
       await Notifications.scheduleNotificationAsync({
         identifier: 'clipoda_ongoing_progress',
         content: {
-          title: 'Clipoda Extraction Complete!',
+          title: 'Auto Clipoda Extraction Complete!',
           body: `${totalFrames} video screenshots ready for binding.`,
           priority: Notifications.AndroidNotificationPriority.DEFAULT,
           sound: true,
